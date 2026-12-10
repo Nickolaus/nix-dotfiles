@@ -34,6 +34,7 @@
     broot                    # Interactive directory tree navigator
     lsof
     upx                      # Binary compression tool
+    ffmpeg                   # Audio/video conversion, recording and streaming
     coreutils
     pigz
     wget
