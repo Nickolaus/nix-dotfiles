@@ -19,7 +19,7 @@
     # AI agent source inputs. Flake input declarations must stay static here;
     # flake/ai-agent-sources.nix groups their typed use sites.
     caveman = {
-      url = "github:JuliusBrussee/caveman/v4.2.0";
+      url = "github:JuliusBrussee/caveman/v5.1.0";
       flake = false;
     };
 
@@ -41,6 +41,12 @@
       flake = false;
     };
 
+    # No upstream tags/releases as of pinning; pinned by commit instead.
+    karpathy-skills = {
+      url = "github:multica-ai/andrej-karpathy-skills/2c606141936f1eeef17fa3043a72095b4765b9c2";
+      flake = false;
+    };
+
     # No upstream tags; releases are per-commit manifest bumps, so pin by commit.
     diagram-design = {
       url = "github:cathrynlavery/diagram-design/6a7f19fcc132b39b126bea90167679b46b14bcc4";
@@ -49,7 +55,7 @@
 
     serena.url = "github:oraios/serena/v2.1.0";
 
-    codebase-memory-mcp.url = "github:DeusData/codebase-memory-mcp/v0.12.1";
+    codebase-memory-mcp.url = "github:DeusData/codebase-memory-mcp/v0.13.0";
 
     # Disko for declarative disk management
     disko = {

@@ -69,8 +69,10 @@ let
             return 0
 
         try:
+            # "--" keeps a command that starts with "-" from parsing as an rtk
+            # flag; rtk's own hook delegates do the same (rtk-ai/rtk f1d17e7).
             result = subprocess.run(
-                ["${pkgs.rtk}/bin/rtk", "rewrite", command],
+                ["${pkgs.rtk}/bin/rtk", "rewrite", "--", command],
                 check=False,
                 capture_output=True,
                 text=True,
