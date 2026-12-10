@@ -341,7 +341,7 @@ llm-smoke commit
   - `type = "stdio"` uses `command`, optional `args`, and optional `env`
   - `targetOverrides.<codex|claude|cursor|vibe>` customizes one logical server per client
   - `targets = [ ]` opts a server out of native per-client registration entirely -- reachable only via an `aiAgents.mcpProfiles` profile (see below)
-- GitHub MCP is HTTP, not stdio. Codex and Vibe both authenticate it natively (`bearer_token_env_var` / `api_key_env`); Claude Code and Cursor lack a native bearer-token field, so they get an `Authorization` header with an env-var placeholder (`${GITHUB_MCP_PAT}` / `${env:GITHUB_MCP_PAT}`) that each tool expands at startup instead.
+- GitHub MCP is HTTP, not stdio. Codex uses a pre-registered GitHub OAuth app (`codex mcp login github`); the client id and secret stay in the user Codex config. Vibe authenticates with `api_key_env`. Claude Code and Cursor lack a native bearer-token field, so they get an `Authorization` header with an env-var placeholder (`${GITHUB_MCP_PAT}` / `${env:GITHUB_MCP_PAT}`) that each tool expands at startup instead.
 
 #### MCP Profiles (`aiAgents.mcpProfiles`)
 ```bash

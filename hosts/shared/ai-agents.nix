@@ -290,6 +290,27 @@ let
         description = "Environment variable containing a bearer token for HTTP MCP servers that require bearer-token authentication.";
       };
 
+      # Codex browser login for a pre-registered OAuth app. Client id and secret
+      # stay in the user Codex config, not here: this file is copied into the
+      # world-readable Nix store. The prune step keeps those two keys.
+      oauth = mkOption {
+        type = types.nullOr (types.submodule {
+          options = {
+            callbackUrl = mkOption {
+              type = types.str;
+              description = "Exact loopback redirect URI registered on the OAuth app.";
+            };
+
+            callbackPort = mkOption {
+              type = types.port;
+              description = "Listener port. Must be the port in callbackUrl.";
+            };
+          };
+        });
+        default = null;
+        description = "Pre-registered OAuth client callback for Codex browser login. When set, Codex does not also send bearerTokenEnvVar.";
+      };
+
       inheritEnv = mkOption {
         type = types.listOf types.str;
         default = [ ];
@@ -420,10 +441,22 @@ in
           } // {
           inheritEnv = [ "CONTEXT7_API_KEY" ];
         };
+        # GitHub's authorization server does not support dynamic client
+        # registration, so `codex mcp login github` only works with a
+        # pre-registered OAuth app. The callback id is the urlsafe-base64 of
+        # the first 9 bytes of SHA-256("https://api.githubcopilot.com/mcp/"):
+        # Codex drops a redirect whose last path segment is not that id and
+        # then binds a random port GitHub will not accept. Claude, Cursor,
+        # Vibe, and profile proxies still use GITHUB_MCP_PAT; Codex omits that
+        # bearer so the stored OAuth token is what gets sent.
         github = {
           type = "http";
           url = "https://api.githubcopilot.com/mcp/";
           bearerTokenEnvVar = "GITHUB_MCP_PAT";
+          oauth = {
+            callbackUrl = "http://127.0.0.1:33418/callback/ymAt1Jnt6ghN";
+            callbackPort = 33418;
+          };
         };
         # Browser automation -- not natively registered, reachable together via
         # aiAgents.mcpProfiles.web.
