@@ -52,7 +52,6 @@
         "usbhid"
         "uas"
       ];
-      systemd.enable = true; # Modern systemd-based initrd
     };
 
     # Laptop-specific: enable thermald for thermal management (x86_64 only)
