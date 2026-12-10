@@ -46,6 +46,7 @@
       "television" # Terminal-based TV streaming application
       "angular-cli" # Angular CLI for creating and building Angular projects (not available in nixpkgs)
       "codeburn" # Local AI coding token/cost dashboard; Homebrew formula exists, no nixpkgs package
+      "mistral-vibe" # Mistral's coding agent (vibe, vibe-acp); bottled here, while the nixpkgs build needs overrides that miss the cache and compile vibe-rs
     ];
 
     # GUI applications and system integrations

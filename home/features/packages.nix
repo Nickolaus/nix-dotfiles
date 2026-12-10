@@ -124,27 +124,6 @@
     cursor-cli               # Cursor CLI agent for AI-powered code editing
     codex                    # OpenAI's coding agent
     opencode                 # Multi-provider agentic coding CLI (opencode.ai)
-    # Mistral's terminal coding agent (vibe, vibe-acp).
-    #
-    # doCheck/doInstallCheck: the pytestCheckHook suite runs in installCheckPhase
-    # and has flaky Textual UI failures in a sandboxed build.
-    #
-    # vibe-rs buildInputs: rustPlatform's cargoUseSystemLibs exports
-    # AWS_LC_SYS_USE_SYSTEM=1, and aws-lc-sys 0.45.0 panics rather than falling
-    # back to its vendored copy when no system AWS-LC is present. Upstream
-    # vibe-rs.nix does not list aws-lc, so the Rust TUI fails to build. Adding
-    # aws-lc matches how every other nixpkgs consumer of aws-lc-sys declares it
-    # (monolith, zed-editor), so this drops out once nixpkgs carries the same
-    # one-line fix.
-    (mistral-vibe.overrideAttrs (old: {
-      doCheck = false;
-      doInstallCheck = false;
-      passthru = old.passthru // {
-        vibe-rs = old.passthru.vibe-rs.overrideAttrs (o: {
-          buildInputs = o.buildInputs ++ [ aws-lc ];
-        });
-      };
-    }))
     
     # ═══════════════════════════════════════════════════════════════════════════
     # 📊 DATA & ANALYTICS
@@ -165,5 +144,29 @@
     # 🌍 WEB DEVELOPMENT
     # ═══════════════════════════════════════════════════════════════════════════
     # Add web-specific tools here
+  ] ++ lib.optionals pkgs.stdenv.hostPlatform.isLinux [
+    # Mistral's terminal coding agent (vibe, vibe-acp). Linux only: Darwin
+    # installs the bottled Homebrew formula (modules/darwin/brew), because the
+    # overrides below miss the binary cache and rebuild vibe-rs from source.
+    #
+    # doCheck/doInstallCheck: the pytestCheckHook suite runs in installCheckPhase
+    # and has flaky Textual UI failures in a sandboxed build.
+    #
+    # vibe-rs buildInputs: rustPlatform's cargoUseSystemLibs exports
+    # AWS_LC_SYS_USE_SYSTEM=1, and aws-lc-sys 0.45.0 panics rather than falling
+    # back to its vendored copy when no system AWS-LC is present. Upstream
+    # vibe-rs.nix does not list aws-lc, so the Rust TUI fails to build. Adding
+    # aws-lc matches how every other nixpkgs consumer of aws-lc-sys declares it
+    # (monolith, zed-editor), so this drops out once nixpkgs carries the same
+    # one-line fix.
+    (mistral-vibe.overrideAttrs (old: {
+      doCheck = false;
+      doInstallCheck = false;
+      passthru = old.passthru // {
+        vibe-rs = old.passthru.vibe-rs.overrideAttrs (o: {
+          buildInputs = o.buildInputs ++ [ aws-lc ];
+        });
+      };
+    }))
   ];
 }
