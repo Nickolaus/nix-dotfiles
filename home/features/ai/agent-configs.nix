@@ -85,6 +85,9 @@ let
   # track "previously managed" -- a real TOML parse is enough to know exactly which table
   # belongs to which name, correctly handling shapes a naive `[mcp_servers.` line-match
   # can't (inline tables, quoted dotted keys, ...).
+  # oauth.client_id and oauth.client_secret are the exception: Codex has no env-var
+  # field for them, and they must not enter the Nix store. Managed config supplies
+  # the callback; the user config keeps only those two keys across a switch.
   codexPruneScript = pkgs.writeText "codex-prune-managed-mcp.py" ''
     import sys
 
@@ -99,8 +102,22 @@ let
     servers = doc.get("mcp_servers")
     if servers is not None:
         for name in list(servers.keys()):
-            if name in managed_names:
+            if name not in managed_names:
+                continue
+            server = servers[name]
+            oauth = server.get("oauth") if hasattr(server, "get") else None
+            kept_oauth = tomlkit.table()
+            if oauth is not None:
+                for key in ("client_id", "client_secret"):
+                    value = oauth.get(key)
+                    if value is not None and str(value).strip():
+                        kept_oauth[key] = value
+            if len(list(kept_oauth.keys())) == 0:
                 del servers[name]
+            else:
+                replacement = tomlkit.table()
+                replacement["oauth"] = kept_oauth
+                servers[name] = replacement
 
     with open(output_path, "w") as f:
         f.write(tomlkit.dumps(doc))

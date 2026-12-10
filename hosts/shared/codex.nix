@@ -29,7 +29,15 @@ let
       // optionalAttrs (server.headers != { }) {
         http_headers = server.headers;
       }
-      // optionalAttrs (server.bearerTokenEnvVar != null) {
+      // optionalAttrs (server.oauth != null) {
+        oauth = {
+          callback_url = server.oauth.callbackUrl;
+          callback_port = server.oauth.callbackPort;
+        };
+      }
+      # A bearer header wins over the stored OAuth token. Keep the PAT for
+      # clients that have no browser login; Codex must not send it.
+      // optionalAttrs (server.bearerTokenEnvVar != null && server.oauth == null) {
         bearer_token_env_var = server.bearerTokenEnvVar;
       }
     else
