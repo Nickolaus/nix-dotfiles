@@ -127,54 +127,16 @@ let
     echo "Result: PASS"
   '';
 
-  # Captured verbatim from a real `rtk init --global --opencode --dry-run` run against
-  # rtk 0.43.0 (re-capture if the pinned rtk version changes materially). Safe to embed
-  # as a static file unlike the Claude/Cursor hook JSON: this plugin's own header states
-  # it's a thin delegating shim -- "all rewrite logic lives in `rtk rewrite`" -- so its
-  # content doesn't go stale as rtk's own rewrite rules evolve between versions. No
-  # existing writer of this path in this repo, so a plain home.file is enough; no
-  # mkJsonMergeActivation needed since this isn't a shared-key merge, it's a whole file.
-  opencodePluginContent = ''
-    import type { Plugin } from "@opencode-ai/plugin"
-
-    // RTK OpenCode plugin — rewrites commands to use rtk for token savings.
-    // Requires: rtk >= 0.23.0 in PATH.
-    //
-    // This is a thin delegating plugin: all rewrite logic lives in `rtk rewrite`,
-    // which is the single source of truth (src/discover/registry.rs).
-    // To add or change rewrite rules, edit the Rust registry — not this file.
-
-    export const RtkOpenCodePlugin: Plugin = async ({ $ }) => {
-      try {
-        await $`which rtk`.quiet()
-      } catch {
-        console.warn("[rtk] rtk binary not found in PATH — plugin disabled")
-        return {}
-      }
-
-      return {
-        "tool.execute.before": async (input, output) => {
-          const tool = String(input?.tool ?? "").toLowerCase()
-          if (tool !== "bash" && tool !== "shell") return
-          const args = output?.args
-          if (!args || typeof args !== "object") return
-
-          const command = (args as Record<string, unknown>).command
-          if (typeof command !== "string" || !command) return
-
-          try {
-            const result = await $`rtk rewrite ''${command}`.quiet().nothrow()
-            const rewritten = String(result.stdout).trim()
-            if (rewritten && rewritten !== command) {
-              ;(args as Record<string, unknown>).command = rewritten
-            }
-          } catch {
-            // rtk rewrite failed — pass through unchanged
-          }
-        },
-      }
-    }
-  '';
+  # Read from the installed rtk package's own source: the binary embeds this
+  # exact file (`include_str!` in src/hooks/init/opencode.rs) and writes it on
+  # `rtk init -g --opencode`, so linking it keeps the plugin in lockstep with
+  # the rtk version instead of a hand-captured copy going stale. The plugin
+  # judges each rewrite against OpenCode's permission rules so it never lifts a
+  # deny or silences an ask (rtk #4195). Requires OpenCode >= 1.18.29
+  # (hooks/opencode/README.md); an older OpenCode fails to start with it. No
+  # other writer of this path in this repo, so a plain home.file is enough; no
+  # mkJsonMergeActivation needed since this isn't a shared-key merge.
+  opencodePluginSource = pkgs.rtk.src + "/hooks/opencode/rtk.ts";
 in
 {
   options.rtk = {
@@ -314,7 +276,7 @@ in
       ".codex/AGENTS.md".text = rtkInstructionsFor "codex";
       ".vibe/AGENTS.md".text = rtkInstructionsFor "vibe";
       ".claude/CLAUDE.md".text = rtkInstructionsFor "claude";
-      ".config/opencode/plugins/rtk.ts".text = opencodePluginContent;
+      ".config/opencode/plugins/rtk.ts".source = opencodePluginSource;
     };
 
     # Self-cleaning, default-on (opt-out) activation for the Claude hook -- mirrors the
