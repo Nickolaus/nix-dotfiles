@@ -11,6 +11,7 @@
     gstack = flake.inputs.gstack;
     mattpocock-skills = flake.inputs.mattpocock-skills;
     i-have-adhd = flake.inputs.i-have-adhd;
+    karpathy-skills = flake.inputs.karpathy-skills;
     diagram-design = flake.inputs.diagram-design;
   };
 
