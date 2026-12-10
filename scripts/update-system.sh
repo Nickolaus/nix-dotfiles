@@ -471,10 +471,15 @@ prune_homebrew() {
 # installed, so `brew list --cask` and `brew outdated` keep reporting the cask as
 # healthy while the app cannot launch at all.
 #
-# Finishing the rename needs no App Management grant: rename(2) onto an empty
-# directory is permitted where deleting an app bundle is not. Anything other than
-# an empty directory at the install path is reported instead of touched, because
-# it is no longer the interrupted-rename shape and only a reinstall can repair it.
+# The parked bundle is either still named `Something.app`, or it is the hidden
+# `.homebrew-backup-*` directory Homebrew uses while replacing an app. The
+# latter is the whole bundle (it contains Contents) and is not named `.app`.
+# The Caskroom `Something.app` next to it is only a symlink to the install path.
+#
+# Restoring removes the empty install directory first, then renames the parked
+# bundle onto that path. rename(2) of a file the user owns needs no App
+# Management grant; deleting a populated app bundle does. A populated install
+# path is reported instead of touched.
 repair_stranded_cask_apps() {
     local appdir=/Applications
     if [[ "${HOMEBREW_CASK_OPTS:-}" =~ --appdir(=|[[:space:]]+)([^[:space:]]+) ]]; then
@@ -491,33 +496,62 @@ repair_stranded_cask_apps() {
     local staged
     local target
     local token
+    local version_dir
+    local link
+    local dest
     while IFS= read -r -d '' staged; do
-        # A symlink is how `brew install --cask --adopt` records a bundle it
-        # adopted where it already stood, not a stranded one.
         [[ -L "$staged" ]] && continue
         [[ -d "$staged/Contents/MacOS" ]] || continue
 
-        target="$appdir/$(basename "$staged")"
-        token=$(basename "$(dirname "$(dirname "$staged")")")
+        version_dir=$(dirname "$staged")
+        token=$(basename "$(dirname "$version_dir")")
+        case "$(basename "$staged")" in
+            *.app)
+                target="$appdir/$(basename "$staged")"
+                ;;
+            .homebrew-backup-*)
+                target=""
+                for link in "$version_dir"/*.app; do
+                    [[ -L "$link" ]] || continue
+                    dest=$(readlink "$link")
+                    case "$dest" in
+                        "$appdir"/*.app)
+                            target=$dest
+                            break
+                            ;;
+                    esac
+                done
+                [[ -n "$target" ]] || continue
+                ;;
+            *)
+                continue
+                ;;
+        esac
 
-        # Nothing at the install path is not the interrupted-rename shape. It
-        # is also how a cask that stages an installer or a helper bundle looks
-        # once it is correctly installed, so it carries no signal either way.
-        [[ -d "$target" ]] || continue
-
-        if [[ -n "$(ls -A "$target" 2> /dev/null)" ]]; then
-            # A populated install path alongside a staged copy is only a
-            # problem when the installed bundle is incomplete.
-            if [[ ! -d "$target/Contents/MacOS" ]]; then
-                log_warning "Cask $token has an incomplete app bundle at $target"
+        # A real bundle at the install path means this Caskroom copy is only a
+        # leftover backup. A missing path is how an installer or helper bundle
+        # looks once the cask is correctly installed.
+        if [[ -d "$target/Contents/MacOS" ]]; then
+            continue
+        fi
+        if [[ ! -d "$target" ]]; then
+            [[ "$(basename "$staged")" == .homebrew-backup-* ]] || continue
+        elif [[ -n "$(ls -A "$target" 2> /dev/null)" ]]; then
+            log_warning "Cask $token has an incomplete app bundle at $target"
+            log_info "Repair it with: brew reinstall --cask $token"
+            STRANDED_CASK_APPS+=("$token")
+            continue
+        else
+            rmdir "$target" || {
+                log_warning "Could not remove empty app directory: $target"
                 log_info "Repair it with: brew reinstall --cask $token"
                 STRANDED_CASK_APPS+=("$token")
-            fi
-            continue
+                continue
+            }
         fi
 
         log_info "Finishing interrupted cask install for $token: $staged -> $target"
-        if mv "$staged" "$appdir/"; then
+        if mv "$staged" "$target"; then
             repaired=$((repaired + 1))
             log_success "Restored app bundle: $target"
         else
@@ -525,7 +559,7 @@ repair_stranded_cask_apps() {
             log_info "Repair it with: brew reinstall --cask $token"
             STRANDED_CASK_APPS+=("$token")
         fi
-    done < <(find "$caskroom" -mindepth 3 -maxdepth 3 -name "*.app" -print0 2> /dev/null)
+    done < <(find "$caskroom" -mindepth 3 -maxdepth 3 \( -name "*.app" -o -name ".homebrew-backup-*" \) -print0 2> /dev/null)
 
     if ((repaired > 0)); then
         log_success "Restored $repaired stranded cask app bundle(s); relaunch those apps"
