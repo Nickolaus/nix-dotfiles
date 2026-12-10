@@ -1,8 +1,10 @@
 { config, lib, osConfig ? { }, pkgs, ... }:
 let
-  inherit (lib) escapeShellArg mkIf optionalAttrs;
+  inherit (lib) escapeShellArg mkIf;
 
-  aiAgentsLib = import ../../../hosts/shared/ai-agents-lib.nix { inherit lib pkgs; };
+  isDarwin = pkgs.stdenv.hostPlatform.isDarwin;
+
+  headroomLib = import ../../../hosts/shared/headroom-lib.nix { inherit lib pkgs; };
 
   aiCfg = if osConfig ? aiAgents then osConfig.aiAgents else null;
 
@@ -21,55 +23,65 @@ let
   # symlinks /tmp -> /private/tmp and Codex's sandbox needs the canonical
   # path there; Linux (and WSL) has no /private, so use XDG state home.
   uvRuntimeDir =
-    if pkgs.stdenv.hostPlatform.isDarwin
+    if isDarwin
     then "/private/tmp/${config.home.username}/headroom-install"
     else "${config.xdg.stateHome}/headroom-install";
   launchdPath = "/etc/profiles/per-user/${config.home.username}/bin:/usr/bin:/bin:/usr/sbin:/sbin";
 
-  uvx = "${pkgs.uv}/bin/uvx";
-  # [proxy] pulls in everything the always-on compression proxy needs (fastapi/uvicorn,
-  # ONNX Kompress model, MCP server, code-graph watcher). Pinned via `--from` so every
-  # invocation resolves the same extras set regardless of caller.
-  headroomProxyFrom = aiAgentsLib.mkUvxPackageSpec {
-    package = "headroom-ai";
-    version = aiAgentsLib.mcpPackageVersions.pypi.headroom;
-    extras = [ "proxy" ];
-  };
+  headroomProxyFrom = headroomLib.proxyFrom;
 
   labelFor = name: "org.nix-community.home.headroom-proxy-${name}";
+  unitFor = name: "headroom-proxy-${name}.service";
   logFileFor = name: "${stateDir}/headroom-proxy-${name}.log";
-  errorLogFileFor = name: "${stateDir}/headroom-proxy-${name}.error.log";
 
-  mkProxyServeScript = name: proxy:
-    pkgs.writeShellScript "headroom-proxy-serve-${name}" ''
-      set -euo pipefail
-      exec ${uvx} --from ${lib.escapeShellArg headroomProxyFrom} headroom proxy \
-        --host 127.0.0.1 --port ${toString proxy.port}
-    '';
-
+  # Launch details (env, log rotation, the uvx command) live in
+  # hosts/shared/headroom-lib.nix so the Codex fallback launcher runs the same
+  # script; this agent only adds what is launchd-specific.
   mkProxyAgent = name: proxy: {
     name = "headroom-proxy-${name}";
     value = {
       enable = true;
       config = {
-        ProgramArguments = [ "${mkProxyServeScript name proxy}" ];
+        ProgramArguments = [ "${headroomLib.mkServeScript name proxy}" (logFileFor name) ];
         RunAtLoad = true;
         KeepAlive = true;
-        ProcessType = "Background";
-        StandardOutPath = logFileFor name;
-        StandardErrorPath = errorLogFileFor name;
+        # Interactive, not Background: launchd gives Background jobs resource
+        # limits and Apple silicon schedules them on the efficiency cores only.
+        # Every Codex turn waits on this process. Under Background, a ~330-word
+        # compression took a median 11.9 s vs 0.75 s at default priority, /livez
+        # took 21 s, and OpenAI closed WebSockets on missed keepalive pings.
+        # man launchd.plist (ProcessType);
+        # https://developer.apple.com/documentation/apple-silicon/tuning-your-code-s-performance-for-apple-silicon
+        ProcessType = "Interactive";
         EnvironmentVariables =
           {
             PATH = launchdPath;
             HOME = config.home.homeDirectory;
-          }
-          // optionalAttrs (proxy.anthropicTargetUrl != null) { ANTHROPIC_TARGET_API_URL = proxy.anthropicTargetUrl; }
-          // optionalAttrs (proxy.openaiTargetUrl != null) { OPENAI_TARGET_API_URL = proxy.openaiTargetUrl; };
+          };
       };
     };
   };
 
+  # Linux counterpart of mkProxyAgent: a systemd user service running the same
+  # serve script. home-manager's systemd.user.startServices (on for every Linux
+  # host here) starts and restarts these on switch, and default.target brings
+  # them up with the user manager at login.
+  mkProxyService = name: proxy: {
+    name = "headroom-proxy-${name}";
+    value = {
+      Unit.Description = "Headroom compression proxy (${name})";
+      Service = {
+        ExecStart = "${headroomLib.mkServeScript name proxy} ${logFileFor name}";
+        Restart = "always";
+        RestartSec = 5;
+        Environment = [ "PATH=${config.home.profileDirectory}/bin:/run/current-system/sw/bin" ];
+      };
+      Install.WantedBy = [ "default.target" ];
+    };
+  };
+
   allLabelsShell = lib.concatMapStringsSep " " labelFor proxyNames;
+  allUnitsShell = lib.concatMapStringsSep " " unitFor proxyNames;
   knownNamesShell = builtins.concatStringsSep " " proxyNames;
   # "shared" is just the well-known key for the general-purpose instance most tools
   # (Claude, Codex) use -- a naming convention in the data, not special-cased
@@ -156,7 +168,6 @@ in
 
     (pkgs.writeShellScriptBin "headroom-pause" ''
       set -euo pipefail
-      domain="gui/$(id -u)"
       name="''${1:-}"
       if [ -n "$name" ]; then
         case " ${knownNamesShell} " in
@@ -164,23 +175,30 @@ in
           *) echo "Unknown proxy '$name'. Known instances: ${knownNamesShell}" >&2; exit 1 ;;
         esac
         labels="org.nix-community.home.headroom-proxy-$name"
+        units="headroom-proxy-$name.service"
         echo "Stopping Headroom proxy '$name' -- anything routed through it will fail to"
         echo "connect until you run 'headroom-resume $name' (or rebuild)."
       else
         labels="${allLabelsShell}"
+        units="${allUnitsShell}"
         echo "Stopping all managed Headroom proxy instances -- Codex and Vibe are hardwired"
         echo "to them by default, so both will fail to connect until you run"
         echo "'headroom-resume' (or rebuild). The default 'claude' command (claude.ai"
         echo "subscription) is unaffected."
       fi
-      for label in $labels; do
-        launchctl bootout "$domain/$label" 2>/dev/null || echo "$label: already stopped."
-      done
+      ${if isDarwin then ''
+        domain="gui/$(id -u)"
+        for label in $labels; do
+          launchctl bootout "$domain/$label" 2>/dev/null || echo "$label: already stopped."
+        done
+      '' else ''
+        # shellcheck disable=SC2086 # $units is a space-separated list
+        systemctl --user stop $units
+      ''}
     '')
 
     (pkgs.writeShellScriptBin "headroom-resume" ''
       set -euo pipefail
-      domain="gui/$(id -u)"
       name="''${1:-}"
       if [ -n "$name" ]; then
         case " ${knownNamesShell} " in
@@ -188,16 +206,24 @@ in
           *) echo "Unknown proxy '$name'. Known instances: ${knownNamesShell}" >&2; exit 1 ;;
         esac
         labels="org.nix-community.home.headroom-proxy-$name"
+        units="headroom-proxy-$name.service"
       else
         labels="${allLabelsShell}"
+        units="${allUnitsShell}"
       fi
-      for label in $labels; do
-        plist="${config.home.homeDirectory}/Library/LaunchAgents/$label.plist"
-        if [ ! -f "$plist" ]; then
-          continue
-        fi
-        launchctl bootstrap "$domain" "$plist" 2>/dev/null || echo "$label: already running."
-      done
+      ${if isDarwin then ''
+        domain="gui/$(id -u)"
+        for label in $labels; do
+          plist="${config.home.homeDirectory}/Library/LaunchAgents/$label.plist"
+          if [ ! -f "$plist" ]; then
+            continue
+          fi
+          launchctl bootstrap "$domain" "$plist" 2>/dev/null || echo "$label: already running."
+        done
+      '' else ''
+        # shellcheck disable=SC2086 # $units is a space-separated list
+        systemctl --user start $units
+      ''}
       if [ -n "$name" ]; then
         echo "Headroom proxy '$name' restarted."
       else
@@ -207,8 +233,12 @@ in
 
   ];
 
-  launchd.agents = mkIf pkgs.stdenv.hostPlatform.isDarwin (
+  launchd.agents = mkIf isDarwin (
     builtins.listToAttrs (lib.mapAttrsToList mkProxyAgent proxies)
+  );
+
+  systemd.user.services = mkIf pkgs.stdenv.hostPlatform.isLinux (
+    builtins.listToAttrs (lib.mapAttrsToList mkProxyService proxies)
   );
 
   # Keeps OpenCode free of the `local-ollama` provider id, which has no backend. Touches only

@@ -1,7 +1,7 @@
 { config, lib, pkgs, ... }:
 
 let
-  inherit (lib) escapeShellArg filterAttrs mkIf mkMerge optional optionalAttrs optionalString;
+  inherit (lib) escapeShellArg filterAttrs mkIf mkMerge optional optionalAttrs;
 
   aiAgentsLib = import ./ai-agents-lib.nix { inherit lib pkgs; };
   tomlFormat = pkgs.formats.toml { };
@@ -10,11 +10,9 @@ let
   managedHooksDir = "/etc/codex/hooks";
   codexHeadroomProxy = cfg.headroom.proxies.shared;
   codexHeadroomLabel = "org.nix-community.home.headroom-proxy-shared";
-  codexHeadroomProxyFrom = aiAgentsLib.mkUvxPackageSpec {
-    package = "headroom-ai";
-    version = aiAgentsLib.mcpPackageVersions.pypi.headroom;
-    extras = [ "proxy" ];
-  };
+  codexHeadroomUnit = "headroom-proxy-shared.service";
+  isDarwin = pkgs.stdenv.hostPlatform.isDarwin;
+  headroomLib = import ./headroom-lib.nix { inherit lib pkgs; };
 
   enabledMcpServers =
     filterAttrs (_: server: server.enabled && builtins.elem "codex" server.targets) cfg.mcpServers;
@@ -109,9 +107,6 @@ let
     set -eu
 
     url=${escapeShellArg codexHeadroomProxy.url}
-    label=${escapeShellArg codexHeadroomLabel}
-    plist="$HOME/Library/LaunchAgents/$label.plist"
-    domain="gui/$(${pkgs.coreutils}/bin/id -u)"
 
     healthy() {
       ${pkgs.curl}/bin/curl -fsS "$url/health" >/dev/null 2>&1
@@ -121,10 +116,19 @@ let
       exit 0
     fi
 
-    if [ -f "$plist" ]; then
-      /bin/launchctl bootstrap "$domain" "$plist" >/dev/null 2>&1 || true
-      /bin/launchctl kickstart -k "$domain/$label" >/dev/null 2>&1 || true
-    fi
+    # Restart the supervised proxy (home/features/ai/headroom.nix): a launchd
+    # agent on Darwin, a systemd user service on Linux.
+    ${if isDarwin then ''
+      label=${escapeShellArg codexHeadroomLabel}
+      plist="$HOME/Library/LaunchAgents/$label.plist"
+      domain="gui/$(${pkgs.coreutils}/bin/id -u)"
+      if [ -f "$plist" ]; then
+        /bin/launchctl bootstrap "$domain" "$plist" >/dev/null 2>&1 || true
+        /bin/launchctl kickstart -k "$domain/$label" >/dev/null 2>&1 || true
+      fi
+    '' else ''
+      ${config.systemd.package}/bin/systemctl --user start ${escapeShellArg codexHeadroomUnit} >/dev/null 2>&1 || true
+    ''}
 
     i=0
     while [ "$i" -lt 10 ]; do
@@ -135,7 +139,13 @@ let
       ${pkgs.coreutils}/bin/sleep 0.5
     done
 
-    runtime_dir="/private/tmp/$(${pkgs.coreutils}/bin/id -un)/headroom"
+    # Same Darwin/Linux split as home/features/ai/rtk.nix: Codex's macOS
+    # sandbox needs the canonical /private/tmp path; Linux has no /private.
+    ${if isDarwin then ''
+      runtime_dir="/private/tmp/$(${pkgs.coreutils}/bin/id -un)/headroom"
+    '' else ''
+      runtime_dir="''${XDG_STATE_HOME:-$HOME/.local/state}/headroom-fallback"
+    ''}
     log_dir="$runtime_dir/logs"
     ${pkgs.coreutils}/bin/mkdir -p "$log_dir" "$runtime_dir/uv-cache" "$runtime_dir/cache" "$runtime_dir/state" "$runtime_dir/data"
     (
@@ -144,15 +154,8 @@ let
       export XDG_CACHE_HOME="$runtime_dir/cache"
       export XDG_STATE_HOME="$runtime_dir/state"
       export XDG_DATA_HOME="$runtime_dir/data"
-      ${optionalString (codexHeadroomProxy.anthropicTargetUrl != null) ''
-        export ANTHROPIC_TARGET_API_URL=${escapeShellArg codexHeadroomProxy.anthropicTargetUrl}
-      ''}
-      ${optionalString (codexHeadroomProxy.openaiTargetUrl != null) ''
-        export OPENAI_TARGET_API_URL=${escapeShellArg codexHeadroomProxy.openaiTargetUrl}
-      ''}
-      exec ${pkgs.uv}/bin/uvx --from ${escapeShellArg codexHeadroomProxyFrom} headroom proxy \
-        --host 127.0.0.1 --port ${toString codexHeadroomProxy.port}
-    ) >>"$log_dir/headroom-proxy-shared.log" 2>>"$log_dir/headroom-proxy-shared.error.log" &
+      exec ${headroomLib.mkServeScript "shared" codexHeadroomProxy} "$log_dir/headroom-proxy-shared.log"
+    ) </dev/null >/dev/null 2>&1 &
 
     i=0
     while [ "$i" -lt 30 ]; do
