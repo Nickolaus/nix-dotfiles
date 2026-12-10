@@ -36,7 +36,7 @@ let
     # Context is the runtime contract for Docker-backed agent services. Do not
     # let a stale socket override the selected context.
     unset DOCKER_HOST
-    export DOCKER_CONTEXT="''${DOCKER_CONTEXT:-colima}"
+    export DOCKER_CONTEXT="''${DOCKER_CONTEXT:-kiri}"
   '';
   dockerRuntimeReady = ''
     docker_runtime_ready() {
@@ -44,29 +44,33 @@ let
       local max_attempts="''${2:-10}"
       local attempt=1
 
-      if [ "$DOCKER_CONTEXT" = "colima" ] && [ "$start_runtime" = true ]; then
-        local colima_bin=""
-        local candidate
-        for candidate in "$(command -v colima 2>/dev/null || true)" /opt/homebrew/bin/colima /usr/local/bin/colima; do
-          if [ -x "$candidate" ]; then
-            colima_bin="$candidate"
-            break
+      if [ "$DOCKER_CONTEXT" = "kiri" ] && [ "$start_runtime" = true ]; then
+        if ! ${timeout} 2s ${docker} info >/dev/null 2>&1; then
+          if [ ! -x /Applications/Kiri.app/Contents/MacOS/kiri ]; then
+            echo "Kiri not found; install Kiri or set DOCKER_CONTEXT to another context." >&2
+            return 1
           fi
-        done
 
-        if [ -z "$colima_bin" ]; then
-          echo "Colima CLI not found; install Colima or set DOCKER_CONTEXT to another context." >&2
-          return 1
-        fi
-
-        if ! "$colima_bin" status >/dev/null 2>&1; then
-          echo "Starting Colima runtime for Docker context '$DOCKER_CONTEXT'..."
-          start_timeout="''${COLIMA_START_TIMEOUT_SECONDS:-90}"
+          echo "Starting Kiri runtime for Docker context '$DOCKER_CONTEXT'..."
+          start_timeout="''${KIRI_START_TIMEOUT_SECONDS:-90}"
           case "$start_timeout" in
             *[!0-9]*) start_timeout=90 ;;
           esac
-          if ! ${timeout} "''${start_timeout}s" "$colima_bin" start; then
-            echo "Colima runtime did not start within $start_timeout seconds." >&2
+
+          # Kiri has no `start` subcommand; its own LaunchAgent owns the daemon.
+          /bin/launchctl kickstart "gui/$(/usr/bin/id -u)/dev.kiri.daemon" >/dev/null 2>&1 || true
+
+          waited=0
+          while [ "$waited" -lt "$start_timeout" ]; do
+            if ${timeout} 2s ${docker} info >/dev/null 2>&1; then
+              break
+            fi
+            ${pkgs.coreutils}/bin/sleep 1
+            waited=$((waited + 1))
+          done
+
+          if [ "$waited" -ge "$start_timeout" ]; then
+            echo "Kiri runtime did not start within $start_timeout seconds." >&2
             return 1
           fi
         fi
@@ -83,8 +87,8 @@ let
       done
 
       echo "Docker runtime unavailable for context '$DOCKER_CONTEXT'." >&2
-      if [ "$DOCKER_CONTEXT" = "colima" ]; then
-        echo "Start Colima with 'colima start' or set DOCKER_CONTEXT to another context." >&2
+      if [ "$DOCKER_CONTEXT" = "kiri" ]; then
+        echo "Start Kiri with 'open -a Kiri' or set DOCKER_CONTEXT to another context." >&2
       fi
       return 1
     }
@@ -115,7 +119,7 @@ let
     - `crawl4ai-doctor-local` runs Crawl4AI diagnostics.
     - `crawl4ai-cli-smoke` verifies the local `crwl` command without crawling the web.
     - `crawl4ai-server` starts the pinned Docker API/MCP server on ${serverUrl},
-      using Colima by default and waiting for Docker readiness.
+      using Kiri by default and waiting for Docker readiness.
     - `crawl4ai-server-stop` stops and removes that local container.
     - `crawl4ai-mcp-schema` reads `${mcpSseUrl}` schemas through the server API.
     - `crawl4ai-update` manually upgrades the pinned uv tool install.
@@ -128,7 +132,7 @@ let
       corpus ingestion.
     - For MCP use, start the server explicitly with `crawl4ai-server`, export
       `${apiTokenEnvVar}`, then connect the opt-in `web-crawl` MCP profile.
-    - Docker helpers default to `DOCKER_CONTEXT=colima`; set `DOCKER_CONTEXT`
+    - Docker helpers default to `DOCKER_CONTEXT=kiri`; set `DOCKER_CONTEXT`
       explicitly when using another Docker runtime or context.
     - Keep crawls bounded: domain allowlist in the prompt/spec, max pages/depth,
       timeouts, and no credentialed crawling unless the user explicitly asks.

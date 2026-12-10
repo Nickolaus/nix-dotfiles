@@ -27,18 +27,19 @@
     extraConfig = ''
       cask "TheBoredTeam/boring-notch/boring-notch", trusted: true
       cask "stablyai/orca/orca", trusted: true
+      cask "libracoder/kiri/kiri", trusted: true
     '';
 
     taps = [
       "aws/tap"
       "TheBoredTeam/boring-notch" # Required tap for the fully qualified boring-notch cask
       "stablyai/orca" # Required tap for the fully qualified orca cask (Orca IDE, bundles orca-cli)
+      "libracoder/kiri" # Required tap for the fully qualified kiri cask (container runtime)
     ];
 
     # CLI tools not available or problematic in Nix
     brews = [
       "nx" # Nx CLI via Homebrew; prefer brew for global CLI convenience
-      "colima" # Lightweight Docker runtime for macOS
       "docker-credential-helper" # Docker credential helper for secure storage of Docker credentials
       "argocd" # Declarative continuous delivery tool for Kubernetes
       "mysql-client" # MySQL client for interacting with MySQL databases
