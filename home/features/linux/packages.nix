@@ -33,7 +33,7 @@ lib.mkIf pkgs.stdenv.hostPlatform.isLinux {
     # ═══════════════════════════════════════════════════════════════════════════
     # 💻 DEVELOPMENT ENVIRONMENTS & IDEs
     # ═══════════════════════════════════════════════════════════════════════════
-    jetbrains.phpstorm
+    phpstorm
     code-cursor
   ]
   ++ lib.optionals pkgs.stdenv.hostPlatform.isx86_64 [ hoppscotch ]  # x86_64-only (no ARM build)

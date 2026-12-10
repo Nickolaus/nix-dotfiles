@@ -153,7 +153,8 @@
     alsa.enable = true;
     alsa.support32Bit = true;
     pulse.enable = true;
-    jack.enable = true; # Optional: JACK support
+    # No global JACK: it was deprecated for adding LD_LIBRARY_PATH impurity.
+    # Run a JACK client through `pw-jack` (pipewire.jack) when one is needed.
   };
 
   # Bluetooth support
