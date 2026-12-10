@@ -17,6 +17,10 @@ logs/
 .codex/config.toml
 .codex/cache/
 
+# XDG cache a tool writes here when it runs with the repo as its cache home
+# (e.g. a root-run nix leaving .cache/nix/sentry)
+.cache/
+
 # OS and editor files
 .DS_Store
 .vscode/
