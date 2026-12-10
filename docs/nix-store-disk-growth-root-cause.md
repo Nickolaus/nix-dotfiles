@@ -172,8 +172,8 @@ RAM in any case.
 
 ### Undeclared container VM
 
-OrbStack is **not declared anywhere in this repo**, while Colima is (see
-`home/features/darwin/shell.nix` and the `DOCKER_CONTEXT=colima` default in
+OrbStack is **not declared anywhere in this repo**, while Kiri is (see
+`home/features/darwin/shell.nix` and the `DOCKER_CONTEXT=kiri` default in
 `home/features/ai/crawl4ai.nix`). Two container VMs are installed and only one
 is configured; the undeclared one holds 83 GiB in a single sparse image.
 

@@ -961,7 +961,7 @@ ensure_build_headroom() {
         log_info "Largest reclaimable targets usually sit outside the Nix store:"
         log_info "  uv cache          : uv cache prune --force"
         log_info "  codebase-memory   : rm -rf \"${XDG_CACHE_HOME:-$HOME/.cache}/codebase-memory-mcp\""
-        log_info "  container VM image: reclaim unused space in OrbStack or Colima"
+        log_info "  container VM image: reclaim unused space in OrbStack or Kiri"
         log_info "Inspect interactively with: ncdu ~  or  dust -d 1 -r ~"
         if ! confirm "Continue with the rebuild anyway?"; then
             log_info "Update cancelled by user"
