@@ -24,11 +24,11 @@ rec {
       # renovate: datasource=pypi depName=crawl4ai versioning=pep440
       crawl4ai = "0.9.6";
       # renovate: datasource=pypi depName=mcp-server-fetch versioning=pep440
-      fetch = "2026.12.5";
+      fetch = "2026.12.11";
       # renovate: datasource=pypi depName=headroom-ai versioning=pep440
       headroom = "0.46.0";
       # renovate: datasource=pypi depName=mcp-nixos versioning=pep440
-      nixos = "3.1.1";
+      nixos = "3.1.2";
       # renovate: datasource=pypi depName=pyghidra-mcp versioning=pep440
       pyghidraMcp = "0.3.0";
       # renovate: datasource=pypi depName=mcp-server-time versioning=pep440
