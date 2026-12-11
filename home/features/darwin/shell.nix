@@ -30,6 +30,14 @@ lib.mkIf pkgs.stdenv.hostPlatform.isDarwin (
     home.file.".local/bin/kiri".source =
       config.lib.file.mkOutOfStoreSymlink "/Applications/Kiri.app/Contents/MacOS/kiri";
 
+    # Kiri's installer re-adds ~/.kiri/bin to shell rc files, and its `docker`
+    # bundles no plugins. Install Compose and Buildx where every docker CLI
+    # looks, so `docker compose` works whichever binary wins on PATH.
+    home.file.".docker/cli-plugins/docker-compose".source =
+      "${pkgs.docker-compose}/libexec/docker/cli-plugins/docker-compose";
+    home.file.".docker/cli-plugins/docker-buildx".source =
+      "${pkgs.docker-buildx}/libexec/docker/cli-plugins/docker-buildx";
+
     programs.fish = {
       shellAbbrs = {
         "cstatus" = "docker info";
