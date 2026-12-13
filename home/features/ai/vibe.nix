@@ -137,6 +137,51 @@ let
 
   mergePython = aiAgentsLib.tomlkitPython;
 
+  # `rtk hook vibe` is rtk's own first-party `pre_tool` processor (rtk >=1.3.0,
+  # same engine as `rtk hook claude`/`rtk hook codex`) -- Vibe previously had
+  # no rtk hook wired up at all, only the `rtk <cmd>` manual-prefix fallback.
+  # Vibe's hook registry (~/.vibe/hooks.toml, see
+  # https://docs.mistral.ai/vibe/code/cli/hooks) may carry the user's own
+  # entries, so this does a format-preserving merge exactly like
+  # mergeScript above does for config.toml's mcp_servers: replace the one
+  # entry named "rtk-rewrite" by name, leave everything else untouched.
+  vibeHooksMergeScript = pkgs.writeText "vibe-merge-hooks.py" ''
+    import sys
+
+    import tomlkit
+
+    hooks_path, rtk_command = sys.argv[1], sys.argv[2]
+
+    try:
+        with open(hooks_path) as f:
+            doc = tomlkit.parse(f.read())
+    except FileNotFoundError:
+        doc = tomlkit.document()
+
+    existing = doc.get("hooks", [])
+    kept = [item for item in existing if item.get("name") != "rtk-rewrite"]
+
+    entry = tomlkit.table()
+    entry["name"] = "rtk-rewrite"
+    entry["type"] = "pre_tool"
+    entry["match"] = "bash"
+    entry["command"] = rtk_command
+    entry["timeout"] = 10.0
+    entry["strict"] = False
+    entry["description"] = "Rewrite bash commands through rtk to save tokens."
+
+    array = tomlkit.aot()
+    for item in kept:
+        array.append(item)
+    array.append(entry)
+
+    doc["hooks"] = array
+
+    with open(hooks_path, "w") as f:
+        f.write(tomlkit.dumps(doc))
+  '';
+  vibeRtkHookCommand = "${pkgs.rtk}/bin/rtk hook vibe";
+
   # Read-only status helper for `vibe-status`. There's deliberately no matching "set"
   # script/enable-disable command pair here: opting out of Vibe's default routing uses the
   # exact same mechanism Claude/Codex already rely on (`headroom-pause vibe` stops the proxy
@@ -166,6 +211,15 @@ in
       ${mergePython}/bin/python3 ${mergeScript} "$vibe_dir/config.toml" ${managedServersJson} \
         "$vibe_dir/.nix-managed-mcp-servers.json" \
         ${lib.escapeShellArg directMistralApiUrl} ${lib.escapeShellArg mistralTargetUrl}
+    ''
+  );
+
+  home.activation.mergeVibeHooks = mkIf vibeEnabled (
+    lib.hm.dag.entryAfter [ "writeBoundary" ] ''
+      vibe_dir="${config.home.homeDirectory}/.vibe"
+      mkdir -p "$vibe_dir"
+      ${mergePython}/bin/python3 ${vibeHooksMergeScript} "$vibe_dir/hooks.toml" \
+        ${lib.escapeShellArg vibeRtkHookCommand}
     ''
   );
 
@@ -213,6 +267,15 @@ in
       echo
       echo "Note: any MCP server you add yourself via '/mcp add' inside Vibe is left alone by the"
       echo "declarative merge above -- only the \$name entries listed here are managed by Nix."
+
+      echo
+      echo "rtk hook: ~/.vibe/hooks.toml, entry 'rtk-rewrite' (rtk hook vibe, same native"
+      echo "processor as Claude/Codex) -- transparently rewrites bash tool calls through rtk."
+      if [ -f "$HOME/.vibe/hooks.toml" ] && ${pkgs.gnugrep}/bin/grep -q 'name = "rtk-rewrite"' "$HOME/.vibe/hooks.toml"; then
+        echo "  ok      installed"
+      else
+        echo "  missing not created yet -- apply Home Manager"
+      fi
     '')
   ];
 }

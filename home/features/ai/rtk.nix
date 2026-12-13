@@ -41,15 +41,17 @@ let
           no behavior change needed from you.
         '';
         codex = ''
-          Codex rewrites simple Bash calls through a managed `PreToolUse` hook here
-          (on by default -- see `rtk-status`), but hook coverage is incomplete:
-          non-Bash tools, `WebSearch`, and some richer shell paths still bypass it.
-          Use explicit `rtk <cmd>` when you need RTK filtering and the hook does not fire.
+          Once the hook is installed (on by default -- see `rtk-status`), every Bash
+          command Codex runs is transparently rewritten through `rtk` first -- same
+          native processor and scope as Claude/Cursor/Vibe, no behavior change needed
+          from you. Non-Bash tools and `WebSearch` are out of scope for rtk on every
+          agent, not just this one; use explicit `rtk <cmd>` there.
         '';
         vibe = ''
-          Vibe has no native rtk integration at all (not in rtk's own supported-agent
-          list). Prefix commands yourself, e.g. `rtk cargo test` instead of `cargo test`,
-          to get the same output compression.
+          Once the hook is installed (on by default -- see `rtk-status`), every Bash
+          command Vibe runs is transparently rewritten through `rtk` first -- same
+          native processor and scope as Claude/Cursor/Codex, no behavior change needed
+          from you.
         '';
       }.${agent};
     in
@@ -64,6 +66,12 @@ let
       CLI call that exits immediately.
 
       ${agentParagraph}
+      `rtk bypass -- <command>`: run a command with zero filtering, still
+      tracked in `rtk gain`. Only when filtered output is actually
+      insufficient -- exact byte-for-byte content needed, full output to
+      quote verbatim, or filtering visibly dropped something required. Never
+      from habit, caution, or a feeling you "should" see more.
+
       Savings summary: `rtk gain`.
     '';
 
@@ -93,17 +101,18 @@ let
       pass "no obsolete Phoenix observability hook configured"
     fi
 
-    for hook in rtk-pretool.py headroom-ensure; do
-      if [ -e "$hooks_dir/$hook" ]; then
-        pass "managed hook exists: $hooks_dir/$hook"
-      else
-        fail "managed hook missing: $hooks_dir/$hook"
-      fi
-    done
+    if [ -e "$hooks_dir/headroom-ensure" ]; then
+      pass "managed hook exists: $hooks_dir/headroom-ensure"
+    else
+      fail "managed hook missing: $hooks_dir/headroom-ensure"
+    fi
 
-    if [ -r "$requirements" ] && grep -q "rtk-pretool.py" "$requirements"; then
+    # rtk's own binary is the registered PreToolUse command now (rtk hook
+    # codex), not a managed file under $hooks_dir -- see rtk.nix's comment on
+    # codexRequirementsSettings.PreToolUse in hosts/shared/codex.nix.
+    if [ -r "$requirements" ] && grep -q "rtk hook codex" "$requirements"; then
       payload='{"cwd":"$PWD","tool_name":"Bash","tool_input":{"command":"true"}}'
-      if printf '%s' "$payload" | ${pkgs.coreutils}/bin/timeout 10s ${pkgs.python3}/bin/python3 "$hooks_dir/rtk-pretool.py" >/dev/null 2>&1; then
+      if printf '%s' "$payload" | ${pkgs.coreutils}/bin/timeout 10s ${pkgs.rtk}/bin/rtk hook codex >/dev/null 2>&1; then
         pass "RTK PreToolUse hook completes within 10s"
       else
         fail "RTK PreToolUse hook failed or exceeded 10s"
@@ -243,15 +252,23 @@ in
         echo
 
         codex_requirements="/etc/codex/requirements.toml"
-        if [ -f "$codex_requirements" ] && ${pkgs.gnugrep}/bin/grep -q 'rtk-pretool.py' "$codex_requirements"; then
-          echo "Codex hook: installed   (managed PreToolUse rewrite via $codex_requirements)"
+        if [ -f "$codex_requirements" ] && ${pkgs.gnugrep}/bin/grep -q 'rtk hook codex' "$codex_requirements"; then
+          echo "Codex hook: installed   (rtk hook codex, managed PreToolUse rewrite via $codex_requirements)"
         else
           echo "Codex hook: missing     (no managed PreToolUse rewrite found)"
         fi
-        echo "Codex hook scope: simple Bash calls only; non-Bash tools, WebSearch, and some"
-        echo "richer shell paths still need explicit 'rtk <cmd>'."
         echo
-        echo "Vibe: no native rtk integration -- use explicit 'rtk <cmd>' there."
+
+        vibe_hooks=${lib.escapeShellArg "${config.home.homeDirectory}/.vibe/hooks.toml"}
+        if [ -f "$vibe_hooks" ] && ${pkgs.gnugrep}/bin/grep -q 'name = "rtk-rewrite"' "$vibe_hooks"; then
+          echo "Vibe hook: installed    (rtk hook vibe, in $vibe_hooks)"
+        else
+          echo "Vibe hook: not installed (Vibe isn't installed yet, or Home Manager hasn't applied)"
+        fi
+        echo "All four hooks (Claude, Cursor, Codex, Vibe) now run the same native rtk"
+        echo "processor. Scope is inherent to rtk, not per-agent: only Bash-shaped tool"
+        echo "calls get rewritten -- non-Bash tools and WebSearch always bypass it. Use"
+        echo "explicit 'rtk <cmd>' there."
         echo
 
         echo "rtk is a stateless CLI -- no port, no daemon, no launchd agent; nothing to"

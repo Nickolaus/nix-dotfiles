@@ -52,65 +52,6 @@ let
       startup_timeout_sec = server.startupTimeoutSec;
     };
 
-  rtkCodexPretoolHook = pkgs.writeText "codex-rtk-pretool.py" ''
-    import json
-    import subprocess
-    import sys
-
-
-    def main() -> int:
-        try:
-            payload = json.load(sys.stdin)
-        except Exception:
-            return 0
-
-        tool_input = payload.get("tool_input") or {}
-        command = tool_input.get("command")
-
-        if not isinstance(command, str) or not command.strip():
-            return 0
-
-        # Avoid recursive rewrites if the model already prefixed the command.
-        if command.lstrip().startswith("rtk "):
-            return 0
-
-        try:
-            # "--" keeps a command that starts with "-" from parsing as an rtk
-            # flag; rtk's own hook delegates do the same (rtk-ai/rtk f1d17e7).
-            result = subprocess.run(
-                ["${pkgs.rtk}/bin/rtk", "rewrite", "--", command],
-                check=False,
-                capture_output=True,
-                text=True,
-                timeout=2,
-            )
-        except Exception:
-            return 0
-
-        rewritten = result.stdout.strip()
-
-        if not rewritten or rewritten == command:
-            return 0
-
-        json.dump(
-            {
-                "hookSpecificOutput": {
-                    "hookEventName": "PreToolUse",
-                    "permissionDecision": "allow",
-                    "updatedInput": {
-                        "command": rewritten,
-                    },
-                }
-            },
-            sys.stdout,
-        )
-        sys.stdout.write("\n")
-        return 0
-
-
-    raise SystemExit(main())
-  '';
-
   codexHeadroomEnsureHook = pkgs.writeShellScript "codex-headroom-ensure" ''
     set -eu
 
@@ -229,13 +170,20 @@ let
         SessionStart = (existingRequirementHooks.SessionStart or [ ]) ++ [
           codexHeadroomEnsureHookEntry
         ];
+        # `rtk hook codex` is rtk's own first-party PreToolUse processor (rtk
+        # >=1.3.0, same engine as `rtk hook claude`/`rtk hook cursor` below) --
+        # this used to be a hand-rolled script here because rtk had no native
+        # Codex support yet. Dropping the hand-rolled version in favor of the
+        # upstream one removes a maintenance burden and picks up whatever
+        # payload-shape handling upstream covers that our narrower
+        # `tool_input.command` lookup didn't.
         PreToolUse = (existingRequirementHooks.PreToolUse or [ ]) ++ [
           {
             matcher = "^Bash$";
             hooks = [
               {
                 type = "command";
-                command = "${pkgs.python3}/bin/python3 ${managedHooksDir}/rtk-pretool.py";
+                command = "${pkgs.rtk}/bin/rtk hook codex";
                 timeout = 10;
                 statusMessage = "Rewriting Bash through RTK";
               }
@@ -252,7 +200,6 @@ in
         tomlFormat.generate "codex-managed-config.toml" managedConfigSettings;
     }
     (mkIf cfg.codex.requirements.enable {
-      environment.etc."codex/hooks/rtk-pretool.py".source = rtkCodexPretoolHook;
       environment.etc."codex/hooks/headroom-ensure".source = codexHeadroomEnsureHook;
       environment.etc."codex/requirements.toml".source =
         tomlFormat.generate "codex-requirements.toml" codexRequirementsSettings;
