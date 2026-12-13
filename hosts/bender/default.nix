@@ -42,6 +42,32 @@
     shell = pkgs.fish;
   };
   programs.fish.enable = true;
+  # Orca's remote runtime ships a generic-Linux dynamically linked Node
+  # binary (not a Nix build); nix-ld supplies the FHS-style dynamic linker
+  # it expects. See https://nix.dev/permalink/stub-ld
+  programs.nix-ld.enable = true;
+  # A generic-Linux GUI binary run through nix-ld above (game engines,
+  # anything needing a window/GL/Vulkan) has nothing to dynamically link its
+  # display driver against: NixOS-WSL ships no X11/Wayland/GL/Vulkan
+  # libraries by default. Host-level, not project-level -- a project's own
+  # flake/shell can't supply libraries a foreign binary loads via nix-ld's
+  # own loader.
+  programs.nix-ld.libraries = with pkgs; [
+    fontconfig
+    libxkbcommon
+    libGL
+    vulkan-loader
+    wayland
+    libx11
+    libxcursor
+    libxext
+    libxfixes
+    libxi
+    libxinerama
+    libxrandr
+    libxrender
+    libxcb
+  ];
   # NixOS-WSL's wsl-distro.nix sets this to `false` at mkDefault priority, so a
   # mkDefault here would collide instead of winning. Requiring the password
   # keeps an unattended process inside the VM from escalating silently.
