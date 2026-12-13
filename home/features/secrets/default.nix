@@ -42,12 +42,6 @@ let
       mode = "0600";
     };
 
-    github_mcp_pat = {
-      path = githubMcpPatPath;
-      format = "yaml";
-      mode = "0600";
-    };
-
     unifi_mcp_username = {
       path = "${config.home.homeDirectory}/.config/mcp/unifi_username";
       format = "yaml";
@@ -93,7 +87,6 @@ let
     lib.intersectLists (lib.attrNames sshKeySecrets) (lib.attrNames inlineSecrets);
 
   cloudflareMcpTokenPath = "${config.home.homeDirectory}/.config/mcp/cloudflare_mcp_token";
-  githubMcpPatPath = "${config.home.homeDirectory}/.config/mcp/github_mcp_pat";
   launchdMcpEnvNames = [
     "UNIFI_NETWORK_USERNAME"
     "UNIFI_NETWORK_PASSWORD"
@@ -103,7 +96,6 @@ let
     "GRAFANA_SERVICE_ACCOUNT_TOKEN"
     "CONTEXT7_API_KEY"
     "CLOUDFLARE_MCP_TOKEN"
-    "GITHUB_MCP_PAT"
   ];
   launchdMcpEnvNamesShell = lib.concatMapStringsSep " " lib.escapeShellArg launchdMcpEnvNames;
   mcpEnvUnset = pkgs.writeShellScriptBin "hm-unset-mcp-env" ''
@@ -168,7 +160,6 @@ let
     set_secret_env GRAFANA_SERVICE_ACCOUNT_TOKEN ${lib.escapeShellArg config.sops.secrets.grafana_service_account_token.path}
     set_secret_env CONTEXT7_API_KEY ${lib.escapeShellArg config.sops.secrets.context7_api_key.path}
     set_secret_env CLOUDFLARE_MCP_TOKEN ${lib.escapeShellArg cloudflareMcpTokenPath}
-    set_secret_env GITHUB_MCP_PAT ${lib.escapeShellArg githubMcpPatPath}
   '';
 in
 {
@@ -214,11 +205,6 @@ in
     if test -r "$cloudflare_mcp_token_path"
       set -gx CLOUDFLARE_MCP_TOKEN (${pkgs.coreutils}/bin/tr -d '\n' < "$cloudflare_mcp_token_path")
     end
-
-    set -l github_mcp_pat_path ${lib.escapeShellArg githubMcpPatPath}
-    if test -r "$github_mcp_pat_path"
-      set -gx GITHUB_MCP_PAT (${pkgs.coreutils}/bin/tr -d '\n' < "$github_mcp_pat_path")
-    end
   '';
 
   home.activation.clearMcpEnvBeforeLaunchAgents = lib.mkIf pkgs.stdenv.hostPlatform.isDarwin
@@ -246,7 +232,6 @@ in
         config.sops.secrets.grafana_service_account_token.path
         config.sops.secrets.context7_api_key.path
         config.sops.secrets.cloudflare_mcp_token.path
-        config.sops.secrets.github_mcp_pat.path
       ];
       ProcessType = "Background";
       StandardOutPath = "${config.home.homeDirectory}/Library/Logs/mcp-env/launchd.log";

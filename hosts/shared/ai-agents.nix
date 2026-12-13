@@ -446,13 +446,18 @@ in
         # pre-registered OAuth app. The callback id is the urlsafe-base64 of
         # the first 9 bytes of SHA-256("https://api.githubcopilot.com/mcp/"):
         # Codex drops a redirect whose last path segment is not that id and
-        # then binds a random port GitHub will not accept. Claude, Cursor,
-        # Vibe, and profile proxies still use GITHUB_MCP_PAT; Codex omits that
-        # bearer so the stored OAuth token is what gets sent.
+        # then binds a random port GitHub will not accept.
+        #
+        # No bearerTokenEnvVar here any more (dropped GITHUB_MCP_PAT and
+        # everything that wired it: the sops secret, its env-var export, the
+        # fish shellInit block, the Darwin launchd watch path -- see
+        # home/features/secrets/default.nix history). Claude, Cursor, and
+        # Vibe each do their own native OAuth login (`claude mcp login
+        # github`, Cursor's IDE-side OAuth prompt, `vibe mcp add`'s default
+        # browser login) instead of a shared static token.
         github = {
           type = "http";
           url = "https://api.githubcopilot.com/mcp/";
-          bearerTokenEnvVar = "GITHUB_MCP_PAT";
           oauth = {
             callbackUrl = "http://127.0.0.1:33418/callback/ymAt1Jnt6ghN";
             callbackPort = 33418;
