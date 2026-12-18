@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import argparse
 import base64
+import concurrent.futures
 import functools
 import json
 import os
@@ -160,6 +161,7 @@ def release_asset_sri(dep_name: str, version: str, asset: str) -> str:
     raise ValueError(f"{asset} missing from {dep_name} v{version} sha256sum.txt")
 
 
+@functools.cache
 def latest_for(datasource: str, dep_name: str) -> str:
     if datasource == "npm":
         return latest_npm(dep_name)
@@ -170,6 +172,31 @@ def latest_for(datasource: str, dep_name: str) -> str:
     if datasource == "github-releases":
         return latest_github_release(dep_name)
     raise ValueError(f"unsupported datasource: {datasource}")
+
+
+def prefetch_latest_versions() -> None:
+    """Resolve every pinned dependency's latest version concurrently.
+
+    Each lookup is a separate registry or GitHub API round trip, so running
+    them one by one dominates the script's runtime. This fills the
+    latest_for cache up front; the rewrite passes below then read it in file
+    order, so output and edits stay deterministic. A failed lookup is not
+    cached and is retried, and raised, by the sequential pass.
+    """
+    lookups = {
+        (match.group("datasource"), match.group("depName"))
+        for path, pattern in ((VERSIONS_FILE, PIN_RE), (UPDATE_SCRIPT_FILE, SHELL_PIN_RE))
+        for match in pattern.finditer(path.read_text())
+    }
+    lookups |= {
+        ("github-tags", match.group("depName"))
+        for match in FLAKE_TAG_RE.finditer(FLAKE_FILE.read_text())
+    }
+    if any(dep.startswith("github-") for dep, _ in lookups):
+        github_token()  # resolve once before the workers race to call gh
+    with concurrent.futures.ThreadPoolExecutor(max_workers=8) as pool:
+        futures = [pool.submit(latest_for, *lookup) for lookup in lookups]
+        concurrent.futures.wait(futures)
 
 
 def rewrite_pinned_file(
@@ -312,6 +339,7 @@ def main() -> int:
     )
     args = parser.parse_args()
 
+    prefetch_latest_versions()
     changed, pinned_by_key = rewrite_pinned_file(VERSIONS_FILE, PIN_RE, args.write)
     changed = rewrite_release_hashes(VERSIONS_FILE, pinned_by_key, args.write) or changed
     changed = rewrite_flake_tags(args.write) or changed
