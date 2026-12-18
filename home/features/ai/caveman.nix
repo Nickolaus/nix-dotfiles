@@ -6,6 +6,7 @@ let
   aiAgentsLib = import ../../../hosts/shared/ai-agents-lib.nix { inherit lib pkgs; };
   runOnChange = import ../../lib/run-on-change.nix { inherit lib; };
   aiCfg = if osConfig ? aiAgents then osConfig.aiAgents else null;
+  claudeConfigDirs = aiAgentsLib.claudeConfigDirsFor aiCfg;
   catalogEnabled = aiCfg != null && aiCfg.enable && aiCfg.catalog.enable;
   enabledTargets =
     if catalogEnabled then
@@ -28,7 +29,7 @@ let
             echo "  missing $skill_path"
           fi
         '')
-        (aiAgentsLib.renderedSkillPathsFor enabledTargets skill cavemanCatalogSkills.${skill}))
+        (aiAgentsLib.renderedSkillPathsFor claudeConfigDirs enabledTargets skill cavemanCatalogSkills.${skill}))
     (builtins.attrNames cavemanCatalogSkills);
   # Home Manager's activation script hardcodes a minimal PATH for its entire run that
   # never includes nix-darwin's per-user system profile directory, where `claude`
@@ -156,6 +157,55 @@ let
 
     ${builtins.readFile cavemanSkillFile}
   '';
+  # One block per Claude Code config directory (aiAgents.targets.claude.configDirs).
+  # Each runs in a subshell with CLAUDE_CONFIG_DIR pointing at its directory; the
+  # upstream installer and `claude plugin` both honor it.
+  cavemanClaudeHooksFor = dir:
+    let
+      claudeDir = "$HOME/${dir}";
+      markerName =
+        if dir == ".claude" then "caveman-claude-hooks"
+        else "caveman-claude-hooks-${aiAgentsLib.claudeWrapperName dir}";
+    in
+    ''
+      (
+        ${aiAgentsLib.claudeConfigDirEnv dir}
+        ${if cfg.claudeHooks.enable then ''
+          # Runs only when the pinned source or an installed hook file changed, or
+          # the check fails: the hooks or their settings.json registration are
+          # missing, or the marketplace plugin or marketplace is back. Each `claude`
+          # call costs seconds.
+          ${runOnChange {
+            name = markerName;
+            # Content of the installed hook files: an edited or deleted file re-runs
+            # the --force install.
+            runtimeKey = ''cat "${claudeDir}"/hooks/caveman-* "${claudeDir}"/hooks/cavecrew-* | ${pkgs.coreutils}/bin/sha256sum'';
+            check = ''[ -f "${claudeDir}/hooks/caveman-activate.js" ] && grep -qs caveman-activate "${claudeDir}/settings.json" && ! grep -qs '"caveman@caveman"' "${claudeDir}/plugins/installed_plugins.json" && ! grep -qs '"caveman"' "${claudeDir}/plugins/known_marketplaces.json"'';
+            script = ''
+              # The marketplace plugin tracks upstream outside the flake pin and wires the same
+              # hooks as the standalone install, so keeping both fires each hook twice. Remove
+              # it; both commands fail harmlessly once it is gone.
+              claude plugin uninstall caveman@caveman --yes >/dev/null 2>&1 || true
+              claude plugin marketplace remove caveman >/dev/null 2>&1 || true
+              # Hook files are copied from the read-only Nix store and inherit that mode, so
+              # make them writable first or the next run fails with "EACCES: permission
+              # denied" (confirmed directly). --force re-copies them from the pinned source.
+              chmod -R u+w "${claudeDir}/hooks" 2>/dev/null || true
+              ${pkgs.bash}/bin/bash ${hooksInstaller} --force || true
+            '';
+          }}
+          # Hook commands use whatever `node` is first on PATH. If that is Homebrew's node,
+          # the command pins a versioned Cellar path that breaks on the next brew upgrade.
+          # Keep Claude settings mutable, but declaratively normalize only our managed hook
+          # commands to the stable Nix profile node path after every switch.
+          ${repairClaudeHookNode} "${claudeDir}/settings.json" ${lib.escapeShellArg claudeHookNode} \
+            || echo "Warning: failed to normalize caveman Claude hook node path in ${claudeDir}" >&2
+        '' else ''
+          ${node} ${installer} --uninstall --non-interactive || true
+        ''}
+      )
+    '';
+
 in
 {
   options.caveman.claudeHooks.enable = lib.mkOption {
@@ -180,39 +230,7 @@ in
   config.home.activation.cavemanClaudeHooks = lib.hm.dag.entryAfter [ "writeBoundary" ] ''
     PATH="${perUserSystemProfileBin}:$PATH"
     if command -v claude >/dev/null 2>&1; then
-      ${if cfg.claudeHooks.enable then ''
-        # Runs only when the pinned source or an installed hook file changed, or
-        # the check fails: the hooks or their settings.json registration are
-        # missing, or the marketplace plugin or marketplace is back. Each `claude`
-        # call costs seconds.
-        ${runOnChange {
-          name = "caveman-claude-hooks";
-          # Content of the installed hook files: an edited or deleted file re-runs
-          # the --force install.
-          runtimeKey = ''cat "$HOME"/.claude/hooks/caveman-* "$HOME"/.claude/hooks/cavecrew-* | ${pkgs.coreutils}/bin/sha256sum'';
-          check = ''[ -f "$HOME/.claude/hooks/caveman-activate.js" ] && grep -qs caveman-activate "$HOME/.claude/settings.json" && ! grep -qs '"caveman@caveman"' "$HOME/.claude/plugins/installed_plugins.json" && ! grep -qs '"caveman"' "$HOME/.claude/plugins/known_marketplaces.json"'';
-          script = ''
-            # The marketplace plugin tracks upstream outside the flake pin and wires the same
-            # hooks as the standalone install, so keeping both fires each hook twice. Remove
-            # it; both commands fail harmlessly once it is gone.
-            claude plugin uninstall caveman@caveman --yes >/dev/null 2>&1 || true
-            claude plugin marketplace remove caveman >/dev/null 2>&1 || true
-            # Hook files are copied from the read-only Nix store and inherit that mode, so
-            # make them writable first or the next run fails with "EACCES: permission
-            # denied" (confirmed directly). --force re-copies them from the pinned source.
-            chmod -R u+w "$HOME/.claude/hooks" 2>/dev/null || true
-            ${pkgs.bash}/bin/bash ${hooksInstaller} --force || true
-          '';
-        }}
-        # Hook commands use whatever `node` is first on PATH. If that is Homebrew's node,
-        # the command pins a versioned Cellar path that breaks on the next brew upgrade.
-        # Keep Claude settings mutable, but declaratively normalize only our managed hook
-        # commands to the stable Nix profile node path after every switch.
-        ${repairClaudeHookNode} "$HOME/.claude/settings.json" ${lib.escapeShellArg claudeHookNode} \
-          || echo "Warning: failed to normalize caveman Claude hook node path" >&2
-      '' else ''
-        ${node} ${installer} --uninstall --non-interactive || true
-      ''}
+      ${lib.concatMapStrings cavemanClaudeHooksFor claudeConfigDirs}
     fi
   '';
 
@@ -242,7 +260,7 @@ in
       echo "from its own global instructions file, which links to the one shared file"
       echo "(the pinned SKILL.md embedded verbatim as ~/.agents/AGENTS.md, single source of"
       echo "truth, not a hand-copied paraphrase):"
-      for f in ${lib.concatMapStringsSep " " (p: "\"$HOME/${p}\"") (builtins.attrValues aiAgentsLib.instructionFiles)}; do
+      for f in ${lib.concatMapStringsSep " " (p: "\"$HOME/${p}\"") (lib.concatLists (builtins.attrValues (aiAgentsLib.instructionFilesFor claudeConfigDirs)))}; do
         if [ -f "$f" ]; then
           echo "  ok      $f"
         else
@@ -267,8 +285,9 @@ in
       echo "runs a second, unpinned copy of the same hooks. Setting the option false and"
       echo "rebuilding runs the real '--uninstall'."
       echo
-      echo "Claude hook wiring (each caveman event should appear exactly once):"
-      ${node} - "$HOME/.claude/settings.json" <<'JS'
+      for claude_settings in ${lib.concatMapStringsSep " " (dir: ''"$HOME/${dir}/settings.json"'') claudeConfigDirs}; do
+      echo "Claude hook wiring in $claude_settings (each caveman event should appear exactly once):"
+      ${node} - "$claude_settings" <<'JS'
       const fs = require("fs");
       let settings = {};
       try { settings = JSON.parse(fs.readFileSync(process.argv[2], "utf8")); } catch (_) {}
@@ -289,6 +308,7 @@ in
       const plugin = (settings.enabledPlugins || {})["caveman@caveman"];
       if (plugin !== undefined) console.log("  DUPLICATE plugin caveman@caveman still enabled in settings.json (plugin runs its own hooks)");
       JS
+      done
     '')
 
     (pkgs.writeShellScriptBin "caveman-upstream-dry-run" ''
