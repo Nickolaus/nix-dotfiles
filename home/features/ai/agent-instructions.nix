@@ -21,5 +21,6 @@ in
     ".codex/AGENTS.md".source = agentsMd;
     ".vibe/AGENTS.md".source = agentsMd;
     ".claude/CLAUDE.md".source = agentsMd;
+    ".config/opencode/AGENTS.md".source = agentsMd;
   };
 }

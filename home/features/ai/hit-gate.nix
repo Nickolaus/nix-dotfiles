@@ -191,7 +191,6 @@ in
 
   config = mkIf cfg.enable {
     agentInstructions.text = hitGateInstructions;
-    home.file.".config/opencode/AGENTS.md".text = hitGateInstructions;
 
     home.packages = [
       (pkgs.writeShellScriptBin "hit-gate" ''
