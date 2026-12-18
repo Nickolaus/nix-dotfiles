@@ -16,15 +16,15 @@ rec {
       # renovate: datasource=npm depName=puppeteer-mcp-server
       puppeteer = "0.7.2";
       # renovate: datasource=npm depName=@modelcontextprotocol/server-memory
-      memory = "2.2.3";
+      memory = "2.2.4";
       # renovate: datasource=npm depName=@modelcontextprotocol/server-sequential-thinking
-      sequentialThinking = "2.2.1";
+      sequentialThinking = "2.2.2";
     };
     pypi = {
       # renovate: datasource=pypi depName=crawl4ai versioning=pep440
       crawl4ai = "0.9.6";
       # renovate: datasource=pypi depName=mcp-server-fetch versioning=pep440
-      fetch = "2026.12.11";
+      fetch = "2026.12.18";
       # renovate: datasource=pypi depName=headroom-ai versioning=pep440
       headroom = "0.46.0";
       # renovate: datasource=pypi depName=mcp-nixos versioning=pep440
@@ -32,7 +32,7 @@ rec {
       # renovate: datasource=pypi depName=pyghidra-mcp versioning=pep440
       pyghidraMcp = "0.3.0";
       # renovate: datasource=pypi depName=mcp-server-time versioning=pep440
-      time = "2026.12.5";
+      time = "2026.12.18";
     };
   };
 
