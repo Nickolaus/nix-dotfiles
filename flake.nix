@@ -53,6 +53,13 @@
       flake = false;
     };
 
+    # The user's own skills. No upstream tags; pinned by commit, which its
+    # ADR 0004 names as the update unit.
+    nickolaus-skills = {
+      url = "github:Nickolaus/skills/e1557a50d533e692618b3f5c5928001e831e5d59";
+      flake = false;
+    };
+
     serena.url = "github:oraios/serena/v2.1.0";
 
     codebase-memory-mcp.url = "github:DeusData/codebase-memory-mcp/v0.13.0";

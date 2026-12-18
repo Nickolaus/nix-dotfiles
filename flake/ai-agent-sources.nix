@@ -13,6 +13,7 @@
     i-have-adhd = flake.inputs.i-have-adhd;
     karpathy-skills = flake.inputs.karpathy-skills;
     diagram-design = flake.inputs.diagram-design;
+    nickolaus-skills = flake.inputs.nickolaus-skills;
   };
 
   mcps = {

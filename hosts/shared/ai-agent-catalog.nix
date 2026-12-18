@@ -17,11 +17,28 @@ let
   mattpocockSkillsSrc = aiSources.skills.mattpocock-skills;
   iHaveAdhdSrc = aiSources.skills.i-have-adhd;
   diagramDesignSrc = aiSources.skills.diagram-design;
+  nickolausSkillsSrc = aiSources.skills.nickolaus-skills;
 
   # A skill is implicitly invocable unless its own frontmatter opts out.
   skillIsImplicit = skillMd:
     builtins.match ".*disable-model-invocation: true.*"
       (builtins.head (lib.splitString "\n---\n" skillMd)) == null;
+
+  # Every directory under skills/ is a released skill, so a pin bump needs no
+  # catalog edits. Implicit invocation follows each skill's own frontmatter.
+  nickolausSkills = builtins.listToAttrs (map
+    (name: {
+      inherit name;
+      value = {
+        source = nickolausSkillsSrc + "/skills/${name}";
+        targets = [ "codex" "claude" "cursor" "vibe" ];
+        trust = "pinned-flake";
+        owner = "github:Nickolaus/skills";
+        implicit = skillIsImplicit (builtins.readFile (nickolausSkillsSrc + "/skills/${name}/SKILL.md"));
+      };
+    })
+    (builtins.attrNames (lib.filterAttrs (_: type: type == "directory")
+      (builtins.readDir (nickolausSkillsSrc + "/skills")))));
 
   mattpocockSkill = { category, name, implicit }: {
     inherit name;
@@ -402,6 +419,7 @@ in
           (map
             (skill: mattpocockSkill { inherit (skill) category name implicit; })
             mattpocockSkills)
+        // nickolausSkills
         // {
           browser-qa-lab = {
             text = browserQaLabSkill;
