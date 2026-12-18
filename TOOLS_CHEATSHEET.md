@@ -510,7 +510,7 @@ vibe-status         # Managed MCP server list, config path, skills note
 ```bash
 ./scripts/check-skill-pins.sh   # Compare pinned skill sources (caveman, mattpocock-skills, gstack, i-have-adhd) with upstream; update-system.sh runs it alongside `nix flake update`
 agent-catalog-check             # After a switch: rendered skills exist, match the pinned source, no orphan dirs; lists upstream skills deliberately not onboarded
-./scripts/check-config.sh       # Pre-switch: evaluates configs and runs the SkillSpector gate on the candidate catalog
+./scripts/check-config.sh       # Pre-switch: evaluates configs and runs the SkillSpector gate on the candidate catalog; reports are cached per store path (SKILLSPECTOR_NO_CACHE=1 rescans)
 ```
 
 - Tag and commit pins never move with `nix flake update`, so a lagging pin only shows up in `check-skill-pins.sh`. Bump a tag pin in `flake.nix`, then `nix flake update <input>`.

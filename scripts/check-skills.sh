@@ -92,6 +92,20 @@ scan_id=$(date -u +%Y%m%dT%H%M%SZ)
 report_dir="$report_root/$scan_id"
 mkdir -p "$report_dir"
 
+# A /nix/store path never changes content, so the static scan of one source
+# under one pinned scanner version always yields the same report. Reuse it
+# instead of rescanning; the verdict below still reads SCAN_EXCEPTIONS and
+# --strict fresh on every run. SKILLSPECTOR_NO_CACHE=1 forces a full rescan.
+cache_dir=${SKILLSPECTOR_CACHE_DIR:-${XDG_CACHE_HOME:-$HOME/.cache}/nix-dotfiles/skillspector/$SKILLSPECTOR_TAG}
+mkdir -p "$cache_dir"
+
+cached_report_for() {
+    local source_path=$1
+    [[ "${SKILLSPECTOR_NO_CACHE:-0}" != "1" && "$source_path" == /nix/store/* ]] || return 1
+    local key=${source_path#/nix/store/}
+    printf '%s/%s.json\n' "$cache_dir" "${key//\//__}"
+}
+
 seen_sources=()
 scanned=0
 warnings=0
@@ -178,24 +192,37 @@ while IFS= read -r skill_record; do
         fi
         seen_sources+=("$source_path")
         report="$report_dir/$scanned.json"
-        echo "Scanning $skill_name: $source_path"
-        set +e
-        skillspector scan "$source_path" --no-llm --format json --output "$report"
-        scan_rc=$?
-        set -e
-        if [[ "$scan_rc" -ne 0 && "$scan_rc" -ne 1 ]]; then
-            echo "error: $skill_name: SkillSpector failed (exit $scan_rc)" >&2
-            exit 2
-        fi
-        if [[ ! -s "$report" ]]; then
-            echo "error: $skill_name: SkillSpector produced no JSON report" >&2
-            exit 2
+        cached_report=$(cached_report_for "$source_path") || cached_report=""
+        cache_hit=false
+        if [[ -n "$cached_report" && -s "$cached_report" ]] \
+            && "$jq_bin" -e '.risk_assessment.recommendation' "$cached_report" >/dev/null 2>&1; then
+            echo "Cached   $skill_name: $source_path"
+            cp -- "$cached_report" "$report"
+            cache_hit=true
+        else
+            echo "Scanning $skill_name: $source_path"
+            set +e
+            skillspector scan "$source_path" --no-llm --format json --output "$report"
+            scan_rc=$?
+            set -e
+            if [[ "$scan_rc" -ne 0 && "$scan_rc" -ne 1 ]]; then
+                echo "error: $skill_name: SkillSpector failed (exit $scan_rc)" >&2
+                exit 2
+            fi
+            if [[ ! -s "$report" ]]; then
+                echo "error: $skill_name: SkillSpector produced no JSON report" >&2
+                exit 2
+            fi
         fi
 
         recommendation=$("$jq_bin" -er '.risk_assessment.recommendation' "$report") || {
             echo "error: $skill_name: malformed SkillSpector report" >&2
             exit 2
         }
+        # Cache only a well-formed report, after the read above succeeded.
+        if [[ -n "$cached_report" && "$cache_hit" == false ]]; then
+            cp -- "$report" "$cached_report.tmp.$$" && mv -- "$cached_report.tmp.$$" "$cached_report"
+        fi
         severity=$("$jq_bin" -r '.risk_assessment.severity // "UNKNOWN"' "$report")
         score=$("$jq_bin" -r '.risk_assessment.score // "UNKNOWN"' "$report")
         # Upstream's documented contract keys allow/warn/block purely on
