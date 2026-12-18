@@ -177,10 +177,18 @@ check_native_system() {
             check_darwin
             ;;
         Linux:aarch64)
-            check_nixos farnsworth aarch64-linux
+            if grep -qi microsoft /proc/version 2>/dev/null; then
+                check_wsl bender-aarch64
+            else
+                check_nixos farnsworth aarch64-linux
+            fi
             ;;
         Linux:x86_64)
-            check_nixos farnsworth-x86 x86_64-linux
+            if grep -qi microsoft /proc/version 2>/dev/null; then
+                check_wsl bender
+            else
+                check_nixos farnsworth-x86 x86_64-linux
+            fi
             ;;
         *)
             echo "Unsupported platform: $(uname -s) $(uname -m)" >&2

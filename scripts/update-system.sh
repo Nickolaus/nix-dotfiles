@@ -161,9 +161,13 @@ resolve_nixos_host() {
     local host=${NIXOS_HOST:-}
 
     if [[ -z "$host" ]]; then
-        case "$(uname -m)" in
-            aarch64) host=farnsworth ;;
-            x86_64) host=farnsworth-x86 ;;
+        local wsl=false
+        grep -qi microsoft /proc/version 2> /dev/null && wsl=true
+        case "$(uname -m):$wsl" in
+            aarch64:true) host=bender-aarch64 ;;
+            x86_64:true) host=bender ;;
+            aarch64:false) host=farnsworth ;;
+            x86_64:false) host=farnsworth-x86 ;;
             *)
                 log_error "Unsupported Linux architecture for NixOS host selection: $(uname -m)"
                 exit 1
@@ -172,12 +176,12 @@ resolve_nixos_host() {
     fi
 
     case "$host" in
-        farnsworth | farnsworth-x86)
+        farnsworth | farnsworth-x86 | bender | bender-aarch64)
             echo "$host"
             ;;
         *)
             log_error "Unknown NixOS host: $host"
-            log_info "Supported hosts: farnsworth, farnsworth-x86"
+            log_info "Supported hosts: farnsworth, farnsworth-x86, bender, bender-aarch64"
             exit 1
             ;;
     esac
