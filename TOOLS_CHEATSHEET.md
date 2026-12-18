@@ -508,7 +508,7 @@ vibe-status         # Managed MCP server list, config path, skills note
 
 #### Skill Catalog Upkeep
 ```bash
-./scripts/check-skill-pins.sh   # Compare pinned skill sources (caveman, mattpocock-skills, gstack, i-have-adhd) with upstream; update-system.sh runs it before `nix flake update`
+./scripts/check-skill-pins.sh   # Compare pinned skill sources (caveman, mattpocock-skills, gstack, i-have-adhd) with upstream; update-system.sh runs it alongside `nix flake update`
 agent-catalog-check             # After a switch: rendered skills exist, match the pinned source, no orphan dirs; lists upstream skills deliberately not onboarded
 ./scripts/check-config.sh       # Pre-switch: evaluates configs and runs the SkillSpector gate on the candidate catalog
 ```
@@ -751,7 +751,7 @@ determinate-nixd bug "Issue title" "Description"  # File bug report
 - ✅ Interactive prompts with confirmation
 - ✅ Colored output and progress indicators
 - ✅ Error handling with rollback instructions
-- ✅ Optional cleanup of old generations, Nix store GC, store optimisation, and safe cache pruning
+- ✅ Optional cleanup of old generations, Nix store GC, and safe cache pruning
 - ✅ Platform detection (macOS/Linux)
 
 #### Update Workflows by Scenario

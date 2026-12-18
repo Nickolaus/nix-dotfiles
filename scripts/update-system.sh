@@ -13,6 +13,7 @@ BLUE='\033[0;34m'
 NC='\033[0m' # No Color
 
 UPGRADE_BREW=false
+VALIDATED_TREE=""
 UPGRADE_AUTO_UPDATE_CASKS=false
 PRUNE_BREW=false
 DRY_RUN=false
@@ -40,8 +41,12 @@ GC_KEEP_MIN=${GC_KEEP_MIN:-5}
 # A rebuild needs headroom for the new closure before any of the old one can be
 # freed. Determinate's own collector only targets 5-20% free, which on a large
 # disk is far less than a full system closure, so the script enforces its own
-# floor before building.
-MIN_FREE_GIB=${MIN_FREE_GIB:-50}
+# floor before building. 20 GiB holds a full zoidberg system closure (~17 GiB);
+# a normal update only adds the changed paths.
+MIN_FREE_GIB=${MIN_FREE_GIB:-20}
+# Below the floor, cleanup is offered only when it could free at least this much.
+MIN_RECLAIM_GIB=${MIN_RECLAIM_GIB:-2}
+CLEANUP_DONE=false
 TEMP_FILES=()
 FAILED_HOMEBREW_UPGRADES=()
 STRANDED_CASK_APPS=()
@@ -119,6 +124,12 @@ ensure_skillspector() {
         log_error "Could not install SkillSpector $SKILLSPECTOR_TAG"
         exit 1
     fi
+}
+
+# Content hash of tracked and untracked changes against HEAD, so a step can
+# tell whether it modified the working tree (flake.lock, MCP pins).
+worktree_fingerprint() {
+    { git diff HEAD --binary; git status --porcelain --untracked-files=all; } | git hash-object --stdin
 }
 
 run_config_check() {
@@ -215,6 +226,7 @@ check_system_health() {
         log_info "Fix configuration errors before proceeding"
         exit 1
     fi
+    VALIDATED_TREE=$(worktree_fingerprint)
 
     log_success "System health check passed"
 }
@@ -230,6 +242,14 @@ update_determinate() {
 
     current_version=$(determinate_version)
     log_info "Current Determinate Nix version: $current_version"
+
+    # `version` asks upstream without sudo; only an older install needs the
+    # privileged upgrade. Any other answer (offline, new wording) falls
+    # through to the upgrade as before.
+    if determinate-nixd version 2> /dev/null | grep -q "You are running the latest version"; then
+        log_success "Determinate Nix $current_version is already current"
+        return 0
+    fi
 
     if ! sudo determinate-nixd upgrade; then
         # Not critical: the rest of the update works on the current daemon.
@@ -270,9 +290,15 @@ determinate_version() {
 update_configuration() {
     log_step "Step 3: Updating Configuration"
 
-    # Tag and commit pins never move with `nix flake update`; surface the ones that lag.
-    log_info "Checking skill source pins against upstream..."
-    ./scripts/check-skill-pins.sh || log_warning "Skill pin check failed; continuing"
+    # Tag and commit pins never move with `nix flake update`; surface the ones
+    # that lag. Report-only GitHub API calls, so run them alongside the update
+    # and print the report once it is done.
+    log_info "Checking skill source pins against upstream in the background..."
+    local pin_report pin_pid
+    pin_report=$(mktemp -t nix-dotfiles-skill-pins.XXXXXX)
+    track_temp_file "$pin_report"
+    ./scripts/check-skill-pins.sh > "$pin_report" 2>&1 &
+    pin_pid=$!
 
     log_info "Updating flake inputs to latest versions..."
     # Unauthenticated GitHub API calls share a 60/hour per-IP budget, which one
@@ -295,6 +321,19 @@ update_configuration() {
     else
         log_error "Failed to update MCP runtime version pins"
         exit 1
+    fi
+
+    log_info "Skill source pin report:"
+    if ! wait "$pin_pid"; then
+        log_warning "Skill pin check failed; continuing"
+    fi
+    cat "$pin_report"
+
+    # Step 1 validated the tree as fingerprinted then; revalidate on any change
+    # since, from this update or from an edit made while earlier steps ran.
+    if [[ "$(worktree_fingerprint)" == "$VALIDATED_TREE" ]]; then
+        log_success "Flake inputs and pins unchanged; configuration already validated in step 1"
+        return 0
     fi
 
     log_info "Validating updated configuration..."
@@ -596,23 +635,37 @@ update_homebrew() {
         exit 1
     fi
 
-    log_info "Updating Homebrew metadata without upgrading installed packages..."
-    if ! brew update; then
-        rm -f "$brewfile"
-        log_error "Homebrew update failed"
-        exit 1
+    # darwin-rebuild's activation runs the same `brew bundle --no-upgrade`, so
+    # fetch metadata and install here only when a declared package is missing
+    # (activation runs with autoUpdate off and would not find a new one) or an
+    # upgrade was requested.
+    local bundle_missing=false
+    if ! HOMEBREW_NO_AUTO_UPDATE=1 brew bundle check --file="$brewfile" --no-upgrade > /dev/null 2>&1; then
+        bundle_missing=true
     fi
 
-    log_info "Installing missing declared Homebrew packages without upgrading existing packages..."
-    if ! HOMEBREW_NO_AUTO_UPDATE=1 brew bundle --file="$brewfile" --no-upgrade --jobs=1; then
-        rm -f "$brewfile"
-        log_error "Homebrew bundle convergence failed"
-        # A self-updating app that Homebrew no longer tracks fails adoption here.
-        log_info "If a cask failed with 'chgrp: ... Operation not permitted', re-adopt it from a terminal that has App Management permission: brew install --cask --adopt <cask>"
-        exit 1
+    if [[ "$bundle_missing" == true || "$UPGRADE_BREW" == true ]]; then
+        log_info "Updating Homebrew metadata without upgrading installed packages..."
+        if ! brew update; then
+            rm -f "$brewfile"
+            log_error "Homebrew update failed"
+            exit 1
+        fi
     fi
 
-    log_success "Homebrew declarations are installed"
+    if [[ "$bundle_missing" == true ]]; then
+        log_info "Installing missing declared Homebrew packages without upgrading existing packages..."
+        if ! HOMEBREW_NO_AUTO_UPDATE=1 brew bundle --file="$brewfile" --no-upgrade --jobs=1; then
+            rm -f "$brewfile"
+            log_error "Homebrew bundle convergence failed"
+            # A self-updating app that Homebrew no longer tracks fails adoption here.
+            log_info "If a cask failed with 'chgrp: ... Operation not permitted', re-adopt it from a terminal that has App Management permission: brew install --cask --adopt <cask>"
+            exit 1
+        fi
+        log_success "Homebrew declarations are installed"
+    else
+        log_success "All declared Homebrew packages already installed"
+    fi
 
     if [[ "$UPGRADE_BREW" == true ]]; then
         if ! upgrade_declared_homebrew "$brewfile"; then
@@ -883,6 +936,7 @@ prune_codebase_memory_cache() {
 
 # Cleanup old generations
 cleanup_generations() {
+    CLEANUP_DONE=true
     log_step "Cleanup: Removing Old Generations"
 
     local retention="$GC_RETENTION"
@@ -898,9 +952,11 @@ cleanup_generations() {
 
         scrub_macl_from_dead_apps
 
-        log_info "Running Nix store garbage collection and optimisation with nh..."
-        if nh clean all --keep "$GC_KEEP_MIN" --keep-since "$retention" --elevation-strategy auto --optimise; then
-            log_success "Old generations cleaned up, unreachable store paths deleted, and store optimised"
+        # No --optimise: auto-optimise-store hard-links paths as they are
+        # written, so a full pass reclaims nothing (hosts/shared/nix-gc-darwin.nix).
+        log_info "Running Nix store garbage collection with nh..."
+        if nh clean all --keep "$GC_KEEP_MIN" --keep-since "$retention" --elevation-strategy auto; then
+            log_success "Old generations cleaned up and unreachable store paths deleted"
         else
             log_warning "nh store garbage collection failed (non-critical)"
         fi
@@ -934,18 +990,35 @@ cleanup_generations() {
         log_warning "Store garbage collection failed (non-critical)"
     fi
 
-    log_info "Optimising Nix store..."
-    if sudo nix store optimise; then
-        log_success "Nix store optimised"
-    else
-        log_warning "Nix store optimisation failed (non-critical)"
-    fi
-
     prune_uv_cache
     prune_codebase_memory_cache
 }
 
 # Report free GiB on the filesystem holding the Nix store.
+# Generations cleanup_generations would delete: older than GC_RETENTION and
+# not among the newest GC_KEEP_MIN. Prints nothing when GC_RETENTION is not in
+# days, so callers treat the count as unknown.
+prunable_generation_count() {
+    [[ "$GC_RETENTION" =~ ^([0-9]+)d$ ]] || return 0
+    local days=${BASH_REMATCH[1]} total old
+    total=$(find /nix/var/nix/profiles -maxdepth 1 -name 'system-*-link' 2> /dev/null | wc -l | tr -d ' ')
+    old=$(find /nix/var/nix/profiles -maxdepth 1 -name 'system-*-link' -mtime "+$days" 2> /dev/null | wc -l | tr -d ' ')
+    local beyond_keep=$((total > GC_KEEP_MIN ? total - GC_KEEP_MIN : 0))
+    echo $((old < beyond_keep ? old : beyond_keep))
+}
+
+# Upper bound, in whole GiB, on what a store GC frees right now: the NAR size
+# of every unreferenced path. Hard links from auto-optimise-store make the real
+# figure smaller.
+dead_store_gib() {
+    # Newer Nix deprecates a bare --json; older Nix lacks --json-format.
+    local json_flags=(--json)
+    nix path-info --help 2> /dev/null | grep -q -- '--json-format' && json_flags+=(--json-format 1)
+    nix-store --gc --print-dead 2> /dev/null \
+        | xargs -r nix path-info "${json_flags[@]}" 2> /dev/null \
+        | jq -s '[.[] | if type == "array" then .[] else .[] end | .narSize? // 0] | add // 0 | . / 1073741824 | floor'
+}
+
 free_store_gib() {
     # df -k is POSIX on both macOS and Linux; -P keeps the output on one line
     # even when the device name is long.
@@ -983,6 +1056,17 @@ ensure_build_headroom() {
         generations=$(find /nix/var/nix/profiles -maxdepth 1 -name 'system-*-link' | wc -l | tr -d ' ')
         log_info "System profile holds $generations generation(s), each pinning its full closure"
     fi
+
+    local prunable dead_gib
+    prunable=$(prunable_generation_count)
+    log_info "Measuring what a cleanup could free..."
+    dead_gib=$(dead_store_gib) || dead_gib=""
+    if [[ "$prunable" == 0 && -n "$dead_gib" && "$dead_gib" -lt "$MIN_RECLAIM_GIB" ]]; then
+        log_info "Cleanup would free under ${MIN_RECLAIM_GIB} GiB (no generation older than $GC_RETENTION beyond the newest $GC_KEEP_MIN, ~${dead_gib} GiB unreferenced); skipping it"
+        log_info "The space is held outside the Nix store; inspect with: ncdu ~  or  dust -d 1 -r ~"
+        return 0
+    fi
+    log_info "Cleanup could free: ${prunable:-unknown} old generation(s) plus up to ${dead_gib:-unknown} GiB of unreferenced paths"
 
     if ! confirm "Run generation cleanup and garbage collection now, before building?"; then
         log_warning "Proceeding without cleanup; the rebuild may fail on low disk"
@@ -1045,8 +1129,10 @@ main() {
     apply_changes "$platform"
     verify_system_health
 
-    # Optional cleanup
-    if confirm "Do you want to clean up old generations?"; then
+    # Optional cleanup, unless the pre-flight already ran it this update
+    if [[ "$CLEANUP_DONE" == true ]]; then
+        log_info "Generations already cleaned up during pre-flight"
+    elif confirm "Do you want to clean up old generations?"; then
         cleanup_generations
     fi
 
@@ -1074,7 +1160,7 @@ usage() {
     echo "Options:"
     echo "  --help, -h       Show this help message"
     echo "  --dry-run        Show what would be done without executing"
-    echo "  --cleanup        Clean generations older than \$GC_RETENTION (default 45d, keeping \$GC_KEEP_MIN), run Nix store GC, optimise the store, and prune caches"
+    echo "  --cleanup        Clean generations older than \$GC_RETENTION (default 45d, keeping \$GC_KEEP_MIN), run Nix store GC, and prune caches"
     echo "  --upgrade-brew   Explicitly upgrade outdated Homebrew packages declared in the generated Brewfile"
     echo "  --upgrade-auto-update-casks  Include self-updating casks such as Cursor"
     echo "  --prune-brew     Explicitly remove Homebrew packages not declared in the generated Brewfile"
@@ -1106,7 +1192,7 @@ usage() {
 dry_run() {
     echo "DRY RUN: Would perform the following steps:"
     if [[ "$CLEANUP_ONLY" == true ]]; then
-        echo "Cleanup: Remove generations older than $GC_RETENTION (keeping at least $GC_KEEP_MIN), run Nix store GC, optimise the store, and prune caches"
+        echo "Cleanup: Remove generations older than $GC_RETENTION (keeping at least $GC_KEEP_MIN), run Nix store GC, and prune caches"
         return 0
     fi
     echo "0. Verify Nix store headroom; prune generations before building if below ${MIN_FREE_GIB} GiB"
