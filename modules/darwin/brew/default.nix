@@ -1,6 +1,38 @@
-{ pkgs
+{ config
+, lib
+, pkgs
 , ...
-}: {
+}:
+let
+  cfg = config.homebrew;
+  # Same derivation as nix-darwin's own Brewfile, so the store path matches.
+  brewfileFile = pkgs.writeText "Brewfile" cfg.brewfile;
+  # The check-first activation below reproduces nix-darwin's command only for
+  # these onActivation settings; any other combination keeps the upstream one.
+  convergeOnly = with cfg.onActivation;
+    !autoUpdate && !upgrade && cleanup == "none" && extraFlags == [ ] && extraEnv == { };
+in
+{
+  # nix-darwin runs a full `brew bundle --no-upgrade` on every switch, which
+  # walks every tap, formula and cask (5-15 s) even when nothing is missing.
+  # Run the ~1 s `brew bundle check` first and install only on a miss.
+  system.activationScripts.homebrew.text = lib.mkIf (cfg.enable && convergeOnly) (lib.mkForce ''
+    # Homebrew Bundle
+    echo >&2 "Homebrew bundle..."
+    if [ -f "${cfg.prefix}/bin/brew" ]; then
+      brewAsUser() {
+        PATH="${cfg.prefix}/bin:${pkgs.mas}/bin:$PATH" sudo --preserve-env=PATH --user=${lib.escapeShellArg cfg.user} --set-home env HOMEBREW_NO_AUTO_UPDATE=1 "$@"
+      }
+      if brewAsUser brew bundle check --file='${brewfileFile}' --no-upgrade >/dev/null 2>&1; then
+        echo >&2 "Homebrew bundle: all declared packages are installed"
+      else
+        brewAsUser brew bundle --file='${brewfileFile}' --no-upgrade
+      fi
+    else
+      echo -e "\e[1;31merror: Homebrew is not installed, skipping...\e[0m" >&2
+    fi
+  '');
+
   # Homebrew configuration for packages not available or problematic in Nix on Darwin
   # Priority: Always try Nix first, use Homebrew as fallback
   # 
