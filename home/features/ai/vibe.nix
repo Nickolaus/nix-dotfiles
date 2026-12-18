@@ -143,8 +143,10 @@ let
   # Vibe's hook registry (~/.vibe/hooks.toml, see
   # https://docs.mistral.ai/vibe/code/cli/hooks) may carry the user's own
   # entries, so this does a format-preserving merge exactly like
-  # mergeScript above does for config.toml's mcp_servers: replace the one
-  # entry named "rtk-rewrite" by name, leave everything else untouched.
+  # mergeScript above does for config.toml's mcp_servers: update the one
+  # entry named "rtk-rewrite" in place, leave everything else untouched.
+  # In place, not remove-and-append: rebuilding the array re-emits the
+  # surrounding whitespace and grows the file by a blank line per run.
   vibeHooksMergeScript = pkgs.writeText "vibe-merge-hooks.py" ''
     import sys
 
@@ -158,24 +160,35 @@ let
     except FileNotFoundError:
         doc = tomlkit.document()
 
-    existing = doc.get("hooks", [])
-    kept = [item for item in existing if item.get("name") != "rtk-rewrite"]
+    desired = {
+        "name": "rtk-rewrite",
+        "type": "pre_tool",
+        "match": "bash",
+        "command": rtk_command,
+        "timeout": 10.0,
+        "strict": False,
+        "description": "Rewrite bash commands through rtk to save tokens.",
+    }
 
-    entry = tomlkit.table()
-    entry["name"] = "rtk-rewrite"
-    entry["type"] = "pre_tool"
-    entry["match"] = "bash"
-    entry["command"] = rtk_command
-    entry["timeout"] = 10.0
-    entry["strict"] = False
-    entry["description"] = "Rewrite bash commands through rtk to save tokens."
+    hooks = doc.get("hooks")
+    if hooks is None:
+        hooks = tomlkit.aot()
+        doc["hooks"] = hooks
 
-    array = tomlkit.aot()
-    for item in kept:
-        array.append(item)
-    array.append(entry)
+    matches = [i for i, item in enumerate(hooks) if item.get("name") == "rtk-rewrite"]
+    if matches:
+        entry = hooks[matches[0]]
+        for extra in reversed(matches[1:]):
+            del hooks[extra]
+    else:
+        entry = tomlkit.table()
+        hooks.append(entry)
 
-    doc["hooks"] = array
+    for key in [key for key in entry if key not in desired]:
+        del entry[key]
+    for key, value in desired.items():
+        if entry.get(key) != value:
+            entry[key] = value
 
     with open(hooks_path, "w") as f:
         f.write(tomlkit.dumps(doc))
