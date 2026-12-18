@@ -11,7 +11,8 @@ let
   targetEnabled = target: aiCfg.targets.${target}.enable;
   enabledTargets = if catalogEnabled then builtins.filter targetEnabled allTargets else [ ];
 
-  renderedPathsFor = aiAgentsLib.renderedSkillPathsFor enabledTargets;
+  claudeConfigDirs = aiAgentsLib.claudeConfigDirsFor aiCfg;
+  renderedPathsFor = aiAgentsLib.renderedSkillPathsFor claudeConfigDirs enabledTargets;
 
   # Claude Code's skill *discovery* scanner (the pass that builds the
   # proactive "available skills" listing, distinct from actually invoking a
@@ -45,9 +46,11 @@ let
 
   # Defense in depth, independent of allManagedSkillDirs: cleanup ever only
   # rm -rf's a path read back from our own state file, and even then only if
-  # it falls under one of these roots. Mirrors skillTargetDir in
+  # it falls under one of these roots. Mirrors skillTargetDirs in
   # ai-agents-lib.nix -- keep in sync if that ever changes.
-  allowedSkillRootPrefixes = [ ".agents/skills/" ".claude/skills/" ".cursor/skills/" ];
+  allowedSkillRootPrefixes =
+    [ ".agents/skills/" ".cursor/skills/" ]
+    ++ map (dir: "${dir}/skills/") claudeConfigDirs;
   # Deliberately unquoted/unescaped in the generated case pattern below --
   # these are static Nix string literals (safe glob characters only, no
   # shell metacharacters beyond the trailing `*` we want to keep as a
