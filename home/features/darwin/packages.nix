@@ -25,9 +25,9 @@ lib.mkIf pkgs.stdenv.hostPlatform.isDarwin {
     # ═══════════════════════════════════════════════════════════════════════════
     # 💻 DEVELOPMENT ENVIRONMENTS & IDEs
     # ═══════════════════════════════════════════════════════════════════════════
-    hoppscotch
-    bruno # Open-source IDE for exploring and testing APIs
-    insomnia # API client for REST, GraphQL, and gRPC
+    # hoppscotch, bruno, insomnia: Homebrew casks (../../../modules/darwin/brew).
+    # Large self-updating apps; as Nix packages Home Manager re-checksums and
+    # copies each bundle into ~/Applications on every switch.
 
     # ═══════════════════════════════════════════════════════════════════════════
     # 🎨 DESIGN & CREATIVE TOOLS
@@ -42,19 +42,19 @@ lib.mkIf pkgs.stdenv.hostPlatform.isDarwin {
     # ═══════════════════════════════════════════════════════════════════════════
     # 🛠️ SYSTEM UTILITIES (macOS)
     # ═══════════════════════════════════════════════════════════════════════════
-    betterdisplay # Display management tool for macOS
+    # betterdisplay: Homebrew cask, as above.
     # Screenshot functionality: Shottr is installed via Homebrew and triggered by Hammerspoon shortcuts.
     # Add macOS-specific utilities here
 
     # ═══════════════════════════════════════════════════════════════════════════
     # 📊 PRODUCTIVITY & OFFICE
     # ═══════════════════════════════════════════════════════════════════════════
-    obsidian
+    # obsidian: Homebrew cask, as above.
 
     # ═══════════════════════════════════════════════════════════════════════════
     # 🎵 MULTIMEDIA & ENTERTAINMENT
     # ═══════════════════════════════════════════════════════════════════════════
-    spotify
+    # spotify: Homebrew cask, as above.
 
     # ═══════════════════════════════════════════════════════════════════════════
     # 🌐 BROWSERS & WEB TOOLS

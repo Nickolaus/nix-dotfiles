@@ -110,6 +110,14 @@ in
       "discord" # Voice and text chat
       "opencloud" # OpenCloud desktop sync client; not in nixpkgs, Homebrew cask ships the signed upstream pkg
       "ghostty" # GPU-accelerated terminal emulator; nixpkgs ghostty has no darwin platform support
+      # Large self-updating apps kept out of Nix: Home Manager copies every
+      # Nix app bundle into ~/Applications and re-checksums it on each switch.
+      "insomnia" # API client for REST, GraphQL, and gRPC
+      "bruno" # Open-source IDE for exploring and testing APIs
+      "hoppscotch" # API development ecosystem
+      "betterdisplay" # Display management tool for macOS
+      "obsidian" # Note-taking
+      "spotify" # Music streaming
       "t3-code" # Minimal GUI control plane for AI coding agents (t3.codes)
       "fluidvoice" # Offline voice-to-text dictation app with AI enhancement; not in nixpkgs
       "raycast" # Launcher with a global hotkey, App Intents and Accessibility grants; the cask self-updates in place, so the bundle path stays stable where a nixpkgs store path changes on every upgrade and drops both the LaunchServices registration and the TCC grants
