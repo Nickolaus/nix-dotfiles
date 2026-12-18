@@ -85,6 +85,17 @@ let
   claudeUserSettingsFile =
     pkgs.writeText "claude-user-settings.json" (builtins.toJSON claudeUserSettings);
 
+  # The only keys this repo owns in ~/.cursor/cli-config.json: no co-author
+  # trailer on commits and no attribution on PRs from the Cursor CLI agent.
+  cursorCliSettings = {
+    attribution = {
+      attributeCommitsToAgent = false;
+      attributePRsToAgent = false;
+    };
+  };
+  cursorCliSettingsFile =
+    pkgs.writeText "cursor-cli-settings.json" (builtins.toJSON cursorCliSettings);
+
   # Codex's real managed MCP servers live in a separate system file
   # (/etc/codex/managed_config.toml, hosts/shared/codex.nix) that Codex itself layers on
   # top -- this script only prunes stale `[mcp_servers.<name>]` tables a currently-managed
@@ -156,6 +167,16 @@ in
         jqFilter = ". * $declared[0]";
         valueFile = "${claudeUserSettingsFile}";
         invalidJsonWarning = "warning: ~/.claude/settings.json is not valid JSON; skipping the declared Claude Code settings";
+      }));
+
+  home.activation.mergeCursorCliSettings =
+    lib.mkIf (aiCfg != null && aiCfg.enable && aiCfg.targets.cursor.enable)
+      (lib.hm.dag.entryAfter [ "writeBoundary" ] (aiAgentsLib.mkJsonMergeActivation {
+        configPath = "${config.home.homeDirectory}/.cursor/cli-config.json";
+        jqArgName = "declared";
+        jqFilter = ". * $declared[0]";
+        valueFile = "${cursorCliSettingsFile}";
+        invalidJsonWarning = "warning: ~/.cursor/cli-config.json is not valid JSON; skipping the declared Cursor CLI settings";
       }));
 
   home.activation.restoreCodexUserConfig =
