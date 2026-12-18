@@ -1,0 +1,15 @@
+#!/usr/bin/env bash
+# Removes agent attribution trailers from every commit message, whichever
+# tool added them: Co-authored-by, Generated-by, Assisted-by and Made-with
+# lines that name an AI agent, model or vendor. Human co-authors are kept.
+# Agents are told the same in their shared instructions
+# (home/features/ai/commit-workflow.nix); this catches tools that add the
+# trailer themselves.
+set -euo pipefail
+
+msg_file=$1
+
+perl -0pi -e '
+  s/^(?:co-authored-by|generated-by|assisted-by|made-with):[^\n]*\b(?:claude|anthropic|codex|openai|chatgpt|cursor|copilot|gemini|mistral|vibe|opencode|pi(?:\.dev)?)\b[^\n]*\n?//mgi;
+  s/\n*\z/\n/;
+' "$msg_file"

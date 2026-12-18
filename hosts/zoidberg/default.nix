@@ -20,6 +20,10 @@
 
   ids.gids.nixbld = 350;
 
+  # Work claude.ai account in ~/.claude (plain `claude`, IDE extensions);
+  # personal account in ~/.claude-personal (`claude-personal`).
+  aiAgents.targets.claude.configDirs = [ ".claude" ".claude-personal" ];
+
   # nix-darwin only writes the Directory Services record for users listed in
   # knownUsers; without it the account's UserShell is whatever it was at account
   # creation and never tracks this file.

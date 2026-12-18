@@ -135,6 +135,9 @@ let
     # Opt out: `headroom-pause`.
     openai_base_url = "${cfg.headroom.proxies.shared.url}/v1";
 
+    # No `Co-authored-by: Codex` trailer on commits Codex creates.
+    commit_attribution = "";
+
     shell_environment_policy.exclude = [
       "GH_TOKEN"
       "GITHUB_TOKEN"

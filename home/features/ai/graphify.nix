@@ -2,6 +2,7 @@
 let
   aiAgentsLib = import ../../../hosts/shared/ai-agents-lib.nix { inherit lib pkgs; };
   aiCfg = if osConfig ? aiAgents then osConfig.aiAgents else null;
+  claudeConfigDirs = aiAgentsLib.claudeConfigDirsFor aiCfg;
   catalogEnabled = aiCfg != null && aiCfg.enable && aiCfg.catalog.enable;
   enabledTargets =
     if catalogEnabled then
@@ -19,7 +20,7 @@ let
             echo "  missing $path  (home-manager switch installs it)"
           fi
         '')
-        (aiAgentsLib.renderedSkillPathsFor enabledTargets "graphify-auto" aiCfg.catalog.skills.graphify-auto)
+        (aiAgentsLib.renderedSkillPathsFor claudeConfigDirs enabledTargets "graphify-auto" aiCfg.catalog.skills.graphify-auto)
     else
       ''
         echo "  missing aiAgents.catalog.skills.graphify-auto"
@@ -51,22 +52,25 @@ let
   # dedicated Vibe platform.
   globalPlatforms = [ "claude" "codex" "agents" ];
   upstreamGlobalPlatforms = [ "codex" "agents" ];
-  userSkillPath = {
-    claude = ".claude/skills/graphify/SKILL.md";
-    codex = ".codex/skills/graphify/SKILL.md";
-    agents = ".agents/skills/graphify/SKILL.md";
+  userSkillPaths = {
+    claude = map (dir: "${dir}/skills/graphify/SKILL.md") claudeConfigDirs;
+    codex = [ ".codex/skills/graphify/SKILL.md" ];
+    agents = [ ".agents/skills/graphify/SKILL.md" ];
   };
+  # Copied into every Claude Code config directory (aiAgents.targets.claude.configDirs).
   syncClaudeGraphifySkill = ''
     sync_claude_graphify_skill() {
       local source_dir="$HOME/.agents/skills/graphify"
-      local target_dir="$HOME/.claude/skills/graphify"
+      local target_dir
 
       if [ ! -f "$source_dir/SKILL.md" ]; then
         return 1
       fi
 
-      ${pkgs.coreutils}/bin/mkdir -p "$target_dir"
-      ${pkgs.coreutils}/bin/cp -R "$source_dir/." "$target_dir/"
+      for target_dir in ${lib.concatMapStringsSep " " (dir: ''"$HOME/${dir}/skills/graphify"'') claudeConfigDirs}; do
+        ${pkgs.coreutils}/bin/mkdir -p "$target_dir"
+        ${pkgs.coreutils}/bin/cp -R "$source_dir/." "$target_dir/"
+      done
     }
   '';
   # All platforms this machine onboards for a *project*-scope, shipped-with-the-repo
@@ -175,7 +179,7 @@ in
   home.activation.ensureGraphifyInstalled = lib.hm.dag.entryAfter [ "writeBoundary" ] (runOnChange {
     name = "graphify-install";
     runtimeKey = ''ls -d "$(${uv} tool dir)"/graphifyy/lib/python*/site-packages/graphifyy-*.dist-info'';
-    check = ''[ -x "$(${uv} tool dir --bin 2>/dev/null)/graphify" ] && [ -e "$HOME/.claude/skills/graphify/SKILL.md" ]'';
+    check = ''[ -x "$(${uv} tool dir --bin 2>/dev/null)/graphify" ]${lib.concatMapStrings (dir: '' && [ -e "$HOME/${dir}/skills/graphify/SKILL.md" ]'') claudeConfigDirs}'';
     script = ''
       ${uv} tool install ${lib.escapeShellArg graphifyFrom} >/dev/null 2>&1 \
         || echo "Warning: failed to install graphify (uv tool install ${graphifyFrom})" >&2
@@ -213,14 +217,14 @@ in
       echo
       echo "User-scope skill installs (re-derived whenever the installed package changes,"
       echo "always in sync -- nothing to update by hand):"
-      ${lib.concatMapStringsSep "\n" (p: ''
-        path="$HOME/${userSkillPath.${p}}"
+      ${lib.concatMapStringsSep "\n" (path: ''
+        path="$HOME/${path}"
         if [ -f "$path" ]; then
           echo "  ok      $path"
         else
           echo "  missing $path  (home-manager switch installs it)"
         fi
-      '') globalPlatforms}
+      '') (lib.concatMap (p: userSkillPaths.${p}) globalPlatforms)}
       echo "  n/a     cursor has no global scope -- its .cursor/rules/graphify.mdc is always"
       echo "          project-relative, see graphify-onboard"
       echo
@@ -253,7 +257,7 @@ in
         graphify ${mkArgsShell [ ] p} || echo "  warning: '${p}' install failed" >&2
       '') upstreamGlobalPlatforms}
       ${syncClaudeGraphifySkill}
-      echo "  sync ~/.agents/skills/graphify -> ~/.claude/skills/graphify"
+      echo "  sync ~/.agents/skills/graphify -> ${lib.concatMapStringsSep ", " (dir: "~/${dir}/skills/graphify") claudeConfigDirs}"
       sync_claude_graphify_skill || echo "  warning: claude skill mirror failed" >&2
     '')
 
