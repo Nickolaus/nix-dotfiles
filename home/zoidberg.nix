@@ -9,7 +9,6 @@
 
 {
   imports = [
-    flake.inputs.mac-app-util.homeManagerModules.default
     ./default.nix  # Imports SOPS + ./features (which imports ./darwin automatically)
   ];
 

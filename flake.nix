@@ -14,8 +14,6 @@
 
     sops-nix.url = "github:Mic92/sops-nix";
 
-    mac-app-util.url = "github:hraban/mac-app-util";
-
     # AI agent source inputs. Flake input declarations must stay static here;
     # flake/ai-agent-sources.nix groups their typed use sites.
     caveman = {
