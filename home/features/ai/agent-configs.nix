@@ -76,6 +76,15 @@ let
     );
   };
 
+  # The only keys this repo owns in ~/.claude/settings.json; activation merges
+  # them in and leaves every other key as Claude Code and installers wrote it.
+  # - attribution.commit = "": no Co-Authored-By trailer on commits.
+  claudeUserSettings = {
+    attribution.commit = "";
+  };
+  claudeUserSettingsFile =
+    pkgs.writeText "claude-user-settings.json" (builtins.toJSON claudeUserSettings);
+
   # Codex's real managed MCP servers live in a separate system file
   # (/etc/codex/managed_config.toml, hosts/shared/codex.nix) that Codex itself layers on
   # top -- this script only prunes stale `[mcp_servers.<name>]` tables a currently-managed
@@ -108,17 +117,18 @@ let
 in
 {
   home.file =
-    # Deliberately does *not* touch `.claude/settings.json`: unlike Codex (whose managed
-    # config only overrides `openai_base_url` for compression, never the default provider's
-    # identity -- see hosts/shared/codex.nix), forcing ANTHROPIC_BASE_URL/AUTH_TOKEN/API_KEY
-    # here would count as "another auth source" to Claude Code and silently disable a
-    # logged-in claude.ai subscription's connectors, Remote Control, and subscription
-    # billing.
+    # `.claude/settings.json` is never written wholesale: only the keys in
+    # claudeUserSettings are merged in (mergeClaudeUserSettings below). Unlike Codex
+    # (whose managed config only overrides `openai_base_url` for compression, never the
+    # default provider's identity -- see hosts/shared/codex.nix), forcing
+    # ANTHROPIC_BASE_URL/AUTH_TOKEN/API_KEY there would count as "another auth source"
+    # to Claude Code and silently disable a logged-in claude.ai subscription's
+    # connectors, Remote Control, and subscription billing.
     #
-    # `.claude/settings.json` has no single owner: besides not being managed here, it's
-    # also written directly by third-party installers (e.g. an IDE's own Claude Code
-    # plugin/hook installer) and by Claude Code's own CLI/settings persistence. Don't
-    # assume Nix controls its contents when debugging it.
+    # `.claude/settings.json` has no single owner: it's also written directly by
+    # third-party installers (e.g. an IDE's own Claude Code plugin/hook installer) and
+    # by Claude Code's own CLI/settings persistence. Don't assume Nix controls any key
+    # outside claudeUserSettings when debugging it.
     lib.optionalAttrs (aiCfg != null && aiCfg.enable && aiCfg.targets.claude.enable)
       {
         ".claude/ai-agents-mcp.json".text = builtins.toJSON claudeMcpSettings;
@@ -135,6 +145,17 @@ in
         jqFilter = ".mcpServers = ($generated[0].mcpServers // {})";
         valueFile = "${config.home.homeDirectory}/.claude/ai-agents-mcp.json";
         invalidJsonWarning = "warning: ~/.claude.json is not valid JSON; skipping aiAgents MCP merge for Claude Code";
+      }));
+
+  # Recursive merge (`*`): declared keys win, every other key is kept.
+  home.activation.mergeClaudeUserSettings =
+    lib.mkIf (aiCfg != null && aiCfg.enable && aiCfg.targets.claude.enable)
+      (lib.hm.dag.entryAfter [ "writeBoundary" ] (aiAgentsLib.mkJsonMergeActivation {
+        configPath = "${config.home.homeDirectory}/.claude/settings.json";
+        jqArgName = "declared";
+        jqFilter = ". * $declared[0]";
+        valueFile = "${claudeUserSettingsFile}";
+        invalidJsonWarning = "warning: ~/.claude/settings.json is not valid JSON; skipping the declared Claude Code settings";
       }));
 
   home.activation.restoreCodexUserConfig =
