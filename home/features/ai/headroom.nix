@@ -5,6 +5,7 @@ let
   isDarwin = pkgs.stdenv.hostPlatform.isDarwin;
 
   headroomLib = import ../../../hosts/shared/headroom-lib.nix { inherit lib pkgs; };
+  runOnChange = import ../../lib/run-on-change.nix { inherit lib; };
 
   aiCfg = if osConfig ? aiAgents then osConfig.aiAgents else null;
 
@@ -91,13 +92,21 @@ in
 {
   home.file.".local/state/headroom/.keep".text = "";
 
-  home.activation.ensureHeadroomInstalled = lib.hm.dag.entryAfter [ "writeBoundary" ] ''
-    export UV_CACHE_DIR=${escapeShellArg "${uvRuntimeDir}/uv-cache"}
-    mkdir -p "$UV_CACHE_DIR"
+  # `uv tool install` is a no-op once installed but still costs seconds, so it
+  # runs only when the pinned spec changed, the installed version differs from
+  # what was last installed, or the CLI is missing.
+  home.activation.ensureHeadroomInstalled = lib.hm.dag.entryAfter [ "writeBoundary" ] (runOnChange {
+    name = "headroom-install";
+    runtimeKey = ''ls -d "$(${pkgs.uv}/bin/uv tool dir)"/headroom-ai/lib/python*/site-packages/headroom_ai-*.dist-info'';
+    check = ''[ -x "$(${pkgs.uv}/bin/uv tool dir --bin 2>/dev/null)/headroom" ]'';
+    script = ''
+      export UV_CACHE_DIR=${escapeShellArg "${uvRuntimeDir}/uv-cache"}
+      mkdir -p "$UV_CACHE_DIR"
 
-    ${pkgs.uv}/bin/uv tool install ${escapeShellArg headroomProxyFrom} >/dev/null 2>&1 \
-      || echo "Warning: failed to install headroom (${headroomProxyFrom})" >&2
-  '';
+      ${pkgs.uv}/bin/uv tool install ${escapeShellArg headroomProxyFrom} >/dev/null 2>&1 \
+        || echo "Warning: failed to install headroom (${headroomProxyFrom})" >&2
+    '';
+  });
 
   home.packages = [
     (pkgs.writeShellScriptBin "headroom-status" ''

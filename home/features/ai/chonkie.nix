@@ -15,6 +15,7 @@ let
   aiCfg = if osConfig ? aiAgents then osConfig.aiAgents else null;
 
   uv = "${pkgs.uv}/bin/uv";
+  runOnChange = import ../../lib/run-on-change.nix { inherit lib; };
 
   extrasSuffix =
     if cfg.extras == [ ] then
@@ -106,10 +107,15 @@ in
   config = mkIf cfg.enable {
     agentInstructions.text = chonkieInstructions;
 
-    home.activation.ensureChonkieInstalled = lib.hm.dag.entryAfter [ "writeBoundary" ] ''
-      ${uv} tool install ${escapeShellArg chonkieFrom} >/dev/null 2>&1 \
-        || echo "Warning: failed to install chonkie (uv tool install ${chonkieFrom})" >&2
-    '';
+    # Runs only when the spec changed or the CLI is missing.
+    home.activation.ensureChonkieInstalled = lib.hm.dag.entryAfter [ "writeBoundary" ] (runOnChange {
+      name = "chonkie-install";
+      check = ''[ -x "$(${uv} tool dir --bin 2>/dev/null)/chonkie" ]'';
+      script = ''
+        ${uv} tool install ${escapeShellArg chonkieFrom} >/dev/null 2>&1 \
+          || echo "Warning: failed to install chonkie (uv tool install ${chonkieFrom})" >&2
+      '';
+    });
 
     home.packages = [
       (pkgs.writeShellScriptBin "chonkie-status" ''

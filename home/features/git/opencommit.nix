@@ -1,5 +1,6 @@
 { config, pkgs, lib, ... }:
 let
+  runOnChange = import ../../lib/run-on-change.nix { inherit lib; };
   llm = config.localAi;
   defaultEndpoint = llm.endpoint;
   localApiUrl = "${defaultEndpoint}/api/chat";
@@ -88,7 +89,12 @@ let
     }
   '';
 in {
-  home.activation.opencommitConfig = lib.hm.dag.entryAfter ["writeBoundary"] ''
+  # Writes the defaults only when they change or the config file is missing,
+  # so a provider picked at runtime (oco-provider) survives switches.
+  home.activation.opencommitConfig = lib.hm.dag.entryAfter ["writeBoundary"] (runOnChange {
+    name = "opencommit-config";
+    check = ''[ -f "$HOME/.opencommit" ]'';
+    script = ''
     $DRY_RUN_CMD ${pkgs.opencommit}/bin/opencommit config set OCO_AI_PROVIDER=ollama
     $DRY_RUN_CMD ${pkgs.opencommit}/bin/opencommit config set OCO_API_URL=${localApiUrl}
     $DRY_RUN_CMD ${pkgs.opencommit}/bin/opencommit config set OCO_API_KEY=ollama
@@ -101,7 +107,8 @@ in {
     $DRY_RUN_CMD ${pkgs.opencommit}/bin/opencommit config set OCO_GITPUSH=false
     $DRY_RUN_CMD ${pkgs.opencommit}/bin/opencommit config set OCO_ONE_LINE_COMMIT=true
     $DRY_RUN_CMD ${pkgs.opencommit}/bin/opencommit config set OCO_PROMPT_MODULE=conventional-commit
-  '';
+    '';
+  });
 
   home.sessionVariables = {
     OCO_DEFAULT_MODEL = commitModel;

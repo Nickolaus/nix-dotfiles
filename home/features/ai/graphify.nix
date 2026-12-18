@@ -25,6 +25,7 @@ let
         echo "  missing aiAgents.catalog.skills.graphify-auto"
       '';
   uv = "${pkgs.uv}/bin/uv";
+  runOnChange = import ../../lib/run-on-change.nix { inherit lib; };
 
   # PyPI package is `graphifyy`; `graphify` is the command it provides. `anthropic`
   # matches the backend most repos here already have credentials for (LLM-assisted
@@ -39,8 +40,9 @@ let
   mkInstall = extra: platform: [ "install" ] ++ extra ++ [ "--platform" platform ];
 
   # Platforms with a genuine *global* (user-home) install target -- installed
-  # unconditionally on every switch so skill files are always derived from whatever
-  # `graphify` is actually on disk, never a separately-maintained thing that can drift.
+  # whenever the installed `graphify` changes, so skill files are always derived from
+  # whatever `graphify` is actually on disk, never a separately-maintained thing that
+  # can drift.
   # "cursor" is deliberately excluded here: its integration is a `.cursor/rules/*.mdc`
   # file that graphify always writes relative to cwd, with no global-home equivalent --
   # so it only makes sense at project scope (graphify-onboard, below). "agents" is the
@@ -142,7 +144,7 @@ in
   #    work alone and always want Graphify available everywhere should continue using
   #    the default [user-scope] install"). Not Nix-packaged (same rationale as
   #    codebase-memory-mcp/headroom: this CLI ships fast, uv keeps it decoupled from a
-  #    flake input pin) and not force-upgraded on every switch -- installed only if
+  #    flake input pin) and not force-upgraded by a switch -- installed only if
   #    missing, so `home-manager switch` never needs network once it's there. Run
   #    `graphify-update` to opt into a newer released version.
   #
@@ -159,35 +161,43 @@ in
   # already on disk, no network/model call involved. So instead of a second
   # "install/upgrade the skills" concern that can independently drift from whatever CLI
   # version happens to be installed (including a pre-existing manual install this
-  # module never touched), every switch unconditionally re-derives the skill files from
-  # the actually-installed package. There is nothing to keep in sync by hand.
+  # module never touched), the skill files are re-derived from the actually-installed
+  # package whenever that package changes. There is nothing to keep in sync by hand.
   #
   # Caveat specific to "claude": upstream's global-scope install also tries to inject a
   # section into ~/.claude/CLAUDE.md and register a hook in ~/.claude/settings.json --
   # both of which are Nix-managed here. Install the neutral Agent-Skills copy first,
   # then mirror those files into Claude's skill directory without touching Claude's
   # managed instruction or hook files.
-  home.activation.ensureGraphifyInstalled = lib.hm.dag.entryAfter [ "writeBoundary" ] ''
-    ${uv} tool install ${lib.escapeShellArg graphifyFrom} >/dev/null 2>&1 \
-      || echo "Warning: failed to install graphify (uv tool install ${graphifyFrom})" >&2
+  #
+  # Runs only when this script changed, the installed CLI version changed
+  # (`uv tool upgrade`), or the CLI or the Claude skill copy is missing.
+  home.activation.ensureGraphifyInstalled = lib.hm.dag.entryAfter [ "writeBoundary" ] (runOnChange {
+    name = "graphify-install";
+    runtimeKey = ''ls -d "$(${uv} tool dir)"/graphifyy/lib/python*/site-packages/graphifyy-*.dist-info'';
+    check = ''[ -x "$(${uv} tool dir --bin 2>/dev/null)/graphify" ] && [ -e "$HOME/.claude/skills/graphify/SKILL.md" ]'';
+    script = ''
+      ${uv} tool install ${lib.escapeShellArg graphifyFrom} >/dev/null 2>&1 \
+        || echo "Warning: failed to install graphify (uv tool install ${graphifyFrom})" >&2
 
-    # `uv tool install` puts the shim in its own tool bin dir, which the activation
-    # script's PATH doesn't necessarily include -- resolve explicitly instead of
-    # relying on `command -v` picking it up.
-    graphifyBin="$(${uv} tool dir --bin 2>/dev/null)/graphify"
-    if [ ! -x "$graphifyBin" ]; then
-      graphifyBin="$(command -v graphify 2>/dev/null || true)"
-    fi
-    if [ -n "$graphifyBin" ] && [ -x "$graphifyBin" ]; then
-      ${lib.concatMapStringsSep "\n      " (p: ''
-        "$graphifyBin" ${mkArgsShell [ ] p} >/dev/null 2>&1 \
-          || echo "Warning: 'graphify ${mkArgsShell [ ] p}' failed" >&2
-      '') upstreamGlobalPlatforms}
-      ${syncClaudeGraphifySkill}
-      sync_claude_graphify_skill \
-        || echo "Warning: failed to mirror Graphify agent skill into Claude skill directory" >&2
-    fi
-  '';
+      # `uv tool install` puts the shim in its own tool bin dir, which the activation
+      # script's PATH doesn't necessarily include -- resolve explicitly instead of
+      # relying on `command -v` picking it up.
+      graphifyBin="$(${uv} tool dir --bin 2>/dev/null)/graphify"
+      if [ ! -x "$graphifyBin" ]; then
+        graphifyBin="$(command -v graphify 2>/dev/null || true)"
+      fi
+      if [ -n "$graphifyBin" ] && [ -x "$graphifyBin" ]; then
+        ${lib.concatMapStringsSep "\n      " (p: ''
+          "$graphifyBin" ${mkArgsShell [ ] p} >/dev/null 2>&1 \
+            || echo "Warning: 'graphify ${mkArgsShell [ ] p}' failed" >&2
+        '') upstreamGlobalPlatforms}
+        ${syncClaudeGraphifySkill}
+        sync_claude_graphify_skill \
+          || echo "Warning: failed to mirror Graphify agent skill into Claude skill directory" >&2
+      fi
+    '';
+  });
 
   home.packages = [
     (pkgs.writeShellScriptBin "graphify-status" ''
@@ -201,7 +211,7 @@ in
       fi
 
       echo
-      echo "User-scope skill installs (re-derived from the installed package on every switch,"
+      echo "User-scope skill installs (re-derived whenever the installed package changes,"
       echo "always in sync -- nothing to update by hand):"
       ${lib.concatMapStringsSep "\n" (p: ''
         path="$HOME/${userSkillPath.${p}}"

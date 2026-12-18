@@ -41,6 +41,7 @@ nix-dotfiles/
 │   ├── default.nix                # Base user configuration (imports ./features)
 │   ├── zoidberg.nix               # macOS user config
 │   ├── farnsworth.nix             # Linux user config
+│   ├── lib/                       # Helpers shared by feature modules (run-on-change.nix: gate activation steps)
 │   └── features/                  # Modular user feature configurations
 │       ├── default.nix            # Imports all feature modules
 │       ├── packages.nix           # Cross-platform packages

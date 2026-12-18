@@ -1,5 +1,6 @@
 { config, pkgs, lib, ... }:
 let
+  runOnChange = import ../../lib/run-on-change.nix { inherit lib; };
   inherit (lib) mkIf mkMerge mkOption types;
   cfg = config.localAi;
 
@@ -658,63 +659,80 @@ in
           stop_unmanaged ${lib.escapeShellArg (toString cfg.runtime.port)} org.nix-community.home.ollama ${lib.escapeShellArg defaultHostPort}
         '';
 
+      # Restarts only when a managed plist changed (it embeds the Ollama store
+      # path and settings) or an agent is not loaded; an unchanged, loaded
+      # agent keeps running across switches.
       home.activation.restartManagedOllamaLaunchAgents =
-        lib.hm.dag.entryAfter [ "setupLaunchAgents" ] ''
-          uid="$(/usr/bin/id -u ${lib.escapeShellArg config.home.username})"
-          launch_agents_dir=${lib.escapeShellArg "${config.home.homeDirectory}/Library/LaunchAgents"}
+        lib.hm.dag.entryAfter [ "setupLaunchAgents" ] (runOnChange {
+          name = "ollama-launch-agents";
+          runtimeKey = ''cat ${lib.concatMapStringsSep " " (l: lib.escapeShellArg "${config.home.homeDirectory}/Library/LaunchAgents/${l}.plist") managedDarwinLaunchAgentLabels} | ${pkgs.coreutils}/bin/sha256sum | ${pkgs.coreutils}/bin/cut -d" " -f1'';
+          check = ''
+            (
+              ollamaUid="$(/usr/bin/id -u ${lib.escapeShellArg config.home.username})"
+              for ollamaLabel in ${managedDarwinLaunchAgentLabelsShell}; do
+                /bin/launchctl print "gui/$ollamaUid/$ollamaLabel" >/dev/null 2>&1 \
+                  || /bin/launchctl print "user/$ollamaUid/$ollamaLabel" >/dev/null 2>&1 \
+                  || exit 1
+              done
+            )
+          '';
+          script = ''
+            uid="$(/usr/bin/id -u ${lib.escapeShellArg config.home.username})"
+            launch_agents_dir=${lib.escapeShellArg "${config.home.homeDirectory}/Library/LaunchAgents"}
 
-          for label in ${managedDarwinLaunchAgentLabelsShell}; do
-            plist="$launch_agents_dir/$label.plist"
+            for label in ${managedDarwinLaunchAgentLabelsShell}; do
+              plist="$launch_agents_dir/$label.plist"
 
-            if [ ! -f "$plist" ]; then
-              echo "Skipping missing managed Ollama launch agent plist: $plist" >&2
-              continue
-            fi
-
-            # Agents carrying `LimitLoadToSessionType: Background` (e.g. Home
-            # Manager's built-in `services.ollama` module) get bootstrapped by
-            # launchd/`setupLaunchAgents` into the `user/<uid>` domain rather than
-            # `gui/<uid>`. Targeting the wrong domain here is a no-op for `bootout`
-            # (nothing found) and then makes `bootstrap` collide with the
-            # already-loaded label in the *other* domain, failing with
-            # "Bootstrap failed: 5: Input/output error" -- confirmed via
-            # `launchctl dumpstate` showing `org.nix-community.home.ollama` living
-            # under `user/<uid>` while agents without `LimitLoadToSessionType`
-            # live under `gui/<uid>`.
-            session_type="$(/usr/libexec/PlistBuddy -c 'Print :LimitLoadToSessionType' "$plist" 2>/dev/null || true)"
-            if [ "$session_type" = "Background" ]; then
-              domain="user/$uid"
-            else
-              domain="gui/$uid"
-            fi
-
-            /bin/launchctl bootout "$domain/$label" >/dev/null 2>&1 || true
-
-            for _ in 1 2 3 4 5; do
-              if ! /bin/launchctl print "$domain/$label" >/dev/null 2>&1; then
-                break
-              fi
-              ${pkgs.coreutils}/bin/sleep 1
-            done
-
-            bootstrapped=0
-            for attempt in 1 2 3; do
-              if /bin/launchctl bootstrap "$domain" "$plist"; then
-                bootstrapped=1
-                break
+              if [ ! -f "$plist" ]; then
+                echo "Skipping missing managed Ollama launch agent plist: $plist" >&2
+                continue
               fi
 
-              ${pkgs.coreutils}/bin/sleep "$attempt"
-            done
+              # Agents carrying `LimitLoadToSessionType: Background` (e.g. Home
+              # Manager's built-in `services.ollama` module) get bootstrapped by
+              # launchd/`setupLaunchAgents` into the `user/<uid>` domain rather than
+              # `gui/<uid>`. Targeting the wrong domain here is a no-op for `bootout`
+              # (nothing found) and then makes `bootstrap` collide with the
+              # already-loaded label in the *other* domain, failing with
+              # "Bootstrap failed: 5: Input/output error" -- confirmed via
+              # `launchctl dumpstate` showing `org.nix-community.home.ollama` living
+              # under `user/<uid>` while agents without `LimitLoadToSessionType`
+              # live under `gui/<uid>`.
+              session_type="$(/usr/libexec/PlistBuddy -c 'Print :LimitLoadToSessionType' "$plist" 2>/dev/null || true)"
+              if [ "$session_type" = "Background" ]; then
+                domain="user/$uid"
+              else
+                domain="gui/$uid"
+              fi
 
-            if [ "$bootstrapped" != "1" ]; then
-              # Non-fatal: a flaky launchd bootstrap must not abort the rest of
-              # Home Manager's activation. Recover with
-              # `launchctl kickstart -k "$domain/$label"`.
-              echo "Warning: failed to bootstrap managed launch agent $domain/$label after 3 attempts; leaving it as-is." >&2
-            fi
-          done
-        '';
+              /bin/launchctl bootout "$domain/$label" >/dev/null 2>&1 || true
+
+              for _ in 1 2 3 4 5; do
+                if ! /bin/launchctl print "$domain/$label" >/dev/null 2>&1; then
+                  break
+                fi
+                ${pkgs.coreutils}/bin/sleep 1
+              done
+
+              bootstrapped=0
+              for attempt in 1 2 3; do
+                if /bin/launchctl bootstrap "$domain" "$plist"; then
+                  bootstrapped=1
+                  break
+                fi
+
+                ${pkgs.coreutils}/bin/sleep "$attempt"
+              done
+
+              if [ "$bootstrapped" != "1" ]; then
+                # Non-fatal: a flaky launchd bootstrap must not abort the rest of
+                # Home Manager's activation. Recover with
+                # `launchctl kickstart -k "$domain/$label"`.
+                echo "Warning: failed to bootstrap managed launch agent $domain/$label after 3 attempts; leaving it as-is." >&2
+              fi
+            done
+          '';
+        });
     })
   ]);
 }

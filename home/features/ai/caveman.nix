@@ -4,6 +4,7 @@ let
   aiSources = import ../../../flake/ai-agent-sources.nix { inherit flake; };
   cavemanSrc = aiSources.skills.caveman;
   aiAgentsLib = import ../../../hosts/shared/ai-agents-lib.nix { inherit lib pkgs; };
+  runOnChange = import ../../lib/run-on-change.nix { inherit lib; };
   aiCfg = if osConfig ? aiAgents then osConfig.aiAgents else null;
   catalogEnabled = aiCfg != null && aiCfg.enable && aiCfg.catalog.enable;
   enabledTargets =
@@ -180,16 +181,29 @@ in
     PATH="${perUserSystemProfileBin}:$PATH"
     if command -v claude >/dev/null 2>&1; then
       ${if cfg.claudeHooks.enable then ''
-        # The marketplace plugin tracks upstream outside the flake pin and wires the same
-        # hooks as the standalone install, so keeping both fires each hook twice. Remove
-        # it every switch; both commands fail harmlessly once it is gone.
-        claude plugin uninstall caveman@caveman --yes >/dev/null 2>&1 || true
-        claude plugin marketplace remove caveman >/dev/null 2>&1 || true
-        # Hook files are copied from the read-only Nix store and inherit that mode, so
-        # make them writable first or the next switch fails with "EACCES: permission
-        # denied" (confirmed directly). --force re-copies them from the pinned source.
-        chmod -R u+w "$HOME/.claude/hooks" 2>/dev/null || true
-        ${pkgs.bash}/bin/bash ${hooksInstaller} --force || true
+        # Runs only when the pinned source or an installed hook file changed, or
+        # the check fails: the hooks or their settings.json registration are
+        # missing, or the marketplace plugin or marketplace is back. Each `claude`
+        # call costs seconds.
+        ${runOnChange {
+          name = "caveman-claude-hooks";
+          # Content of the installed hook files: an edited or deleted file re-runs
+          # the --force install.
+          runtimeKey = ''cat "$HOME"/.claude/hooks/caveman-* "$HOME"/.claude/hooks/cavecrew-* | ${pkgs.coreutils}/bin/sha256sum'';
+          check = ''[ -f "$HOME/.claude/hooks/caveman-activate.js" ] && grep -qs caveman-activate "$HOME/.claude/settings.json" && ! grep -qs '"caveman@caveman"' "$HOME/.claude/plugins/installed_plugins.json" && ! grep -qs '"caveman"' "$HOME/.claude/plugins/known_marketplaces.json"'';
+          script = ''
+            # The marketplace plugin tracks upstream outside the flake pin and wires the same
+            # hooks as the standalone install, so keeping both fires each hook twice. Remove
+            # it; both commands fail harmlessly once it is gone.
+            claude plugin uninstall caveman@caveman --yes >/dev/null 2>&1 || true
+            claude plugin marketplace remove caveman >/dev/null 2>&1 || true
+            # Hook files are copied from the read-only Nix store and inherit that mode, so
+            # make them writable first or the next run fails with "EACCES: permission
+            # denied" (confirmed directly). --force re-copies them from the pinned source.
+            chmod -R u+w "$HOME/.claude/hooks" 2>/dev/null || true
+            ${pkgs.bash}/bin/bash ${hooksInstaller} --force || true
+          '';
+        }}
         # Hook commands use whatever `node` is first on PATH. If that is Homebrew's node,
         # the command pins a versioned Cellar path that breaks on the next brew upgrade.
         # Keep Claude settings mutable, but declaratively normalize only our managed hook
@@ -244,10 +258,11 @@ in
       echo "the way it is for the other three. To force it in Cursor too: Cursor Settings > Rules >"
       echo "User Rules, and paste a short pointer at the skill (one-time manual step, per-machine)."
       echo
-      echo "Claude hooks + statusline come from the pinned source on every switch"
-      echo "(caveman.claudeHooks.enable, default true): src/hooks/install.sh. The marketplace"
-      echo "plugin is removed on every switch because it runs a second, unpinned copy of the"
-      echo "same hooks. Setting the option false and rebuilding runs the real '--uninstall'."
+      echo "Claude hooks + statusline come from the pinned source (caveman.claudeHooks.enable,"
+      echo "default true): src/hooks/install.sh, re-run by a switch when the source or an"
+      echo "installed hook file changed. A switch also removes the marketplace plugin, because it"
+      echo "runs a second, unpinned copy of the same hooks. Setting the option false and"
+      echo "rebuilding runs the real '--uninstall'."
       echo
       echo "Claude hook wiring (each caveman event should appear exactly once):"
       ${node} - "$HOME/.claude/settings.json" <<'JS'
