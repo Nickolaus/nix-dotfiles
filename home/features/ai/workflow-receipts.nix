@@ -233,8 +233,6 @@ in
       aiReceiptStatus
     ];
 
-    home.file.".codex/AGENTS.md".text = receiptInstructions;
-    home.file.".vibe/AGENTS.md".text = receiptInstructions;
-    home.file.".claude/CLAUDE.md".text = receiptInstructions;
+    agentInstructions.text = receiptInstructions;
   };
 }

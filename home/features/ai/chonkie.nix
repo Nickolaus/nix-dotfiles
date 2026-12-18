@@ -104,9 +104,7 @@ in
   };
 
   config = mkIf cfg.enable {
-    home.file.".codex/AGENTS.md".text = chonkieInstructions;
-    home.file.".vibe/AGENTS.md".text = chonkieInstructions;
-    home.file.".claude/CLAUDE.md".text = chonkieInstructions;
+    agentInstructions.text = chonkieInstructions;
 
     home.activation.ensureChonkieInstalled = lib.hm.dag.entryAfter [ "writeBoundary" ] ''
       ${uv} tool install ${escapeShellArg chonkieFrom} >/dev/null 2>&1 \

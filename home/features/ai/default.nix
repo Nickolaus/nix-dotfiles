@@ -3,6 +3,7 @@
     ./adhd.nix
     ./agent-catalog.nix
     ./agent-configs.nix
+    ./agent-instructions.nix
     ./breakglass.nix
     ./caveman.nix
     ./chonkie.nix

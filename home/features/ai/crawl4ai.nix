@@ -216,9 +216,7 @@ in
   };
 
   config = mkIf cfg.enable {
-    home.file.".codex/AGENTS.md".text = crawl4aiInstructions;
-    home.file.".vibe/AGENTS.md".text = crawl4aiInstructions;
-    home.file.".claude/CLAUDE.md".text = crawl4aiInstructions;
+    agentInstructions.text = crawl4aiInstructions;
 
     home.activation.ensureCrawl4AIInstalled = lib.hm.dag.entryAfter [ "writeBoundary" ] ''
       ${uv} tool install ${escapeShellArg packageSpec} >/dev/null 2>&1 \

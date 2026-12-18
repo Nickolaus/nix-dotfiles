@@ -40,8 +40,6 @@ in
   };
 
   config = mkIf cfg.enable {
-    home.file.".codex/AGENTS.md".text = adhdDefaultInstructions;
-    home.file.".vibe/AGENTS.md".text = adhdDefaultInstructions;
-    home.file.".claude/CLAUDE.md".text = adhdDefaultInstructions;
+    agentInstructions.text = lib.mkBefore adhdDefaultInstructions;
   };
 }

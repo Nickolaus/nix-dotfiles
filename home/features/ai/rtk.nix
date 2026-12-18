@@ -26,36 +26,11 @@ let
   # scripts elsewhere (ollama.nix/headroom.nix's `launchdPath`).
   perUserSystemProfileBin = "/etc/profiles/per-user/${config.home.username}/bin";
 
-  # Contributed to the same global-instructions files caveman.nix/codebase-memory.nix
-  # already write to (home.file merges these via Home Manager's types.lines
-  # string-concat -- no shared registry needed, each module just owns its own
-  # section). Hand-written, not byte-copied from rtk's own generated RTK.md/AGENTS.md
-  # templates, so this repo's content doesn't drift out of sync with rtk's internal
-  # template format across version bumps.
-  rtkInstructionsFor = agent:
-    let
-      agentParagraph = {
-        claude = ''
-          Once the hook is installed (on by default -- see `rtk-status`), every Bash
-          command Claude Code runs is transparently rewritten through `rtk` first --
-          no behavior change needed from you.
-        '';
-        codex = ''
-          Once the hook is installed (on by default -- see `rtk-status`), every Bash
-          command Codex runs is transparently rewritten through `rtk` first -- same
-          native processor and scope as Claude/Cursor/Vibe, no behavior change needed
-          from you. Non-Bash tools and `WebSearch` are out of scope for rtk on every
-          agent, not just this one; use explicit `rtk <cmd>` there.
-        '';
-        vibe = ''
-          Once the hook is installed (on by default -- see `rtk-status`), every Bash
-          command Vibe runs is transparently rewritten through `rtk` first -- same
-          native processor and scope as Claude/Cursor/Codex, no behavior change needed
-          from you.
-        '';
-      }.${agent};
-    in
-    ''
+  # This module's section of the shared global instructions
+  # (agent-instructions.nix). Hand-written, not byte-copied from rtk's own
+  # generated RTK.md/AGENTS.md templates, so this repo's content doesn't drift
+  # out of sync with rtk's internal template format across version bumps.
+  rtkInstructions = ''
 
       ## rtk (dev-tool output compression, stateless CLI, not an MCP server)
 
@@ -65,7 +40,11 @@ let
       opens no ports and runs no background process -- every invocation is a one-shot
       CLI call that exits immediately.
 
-      ${agentParagraph}
+      Once the hook is installed (on by default -- see `rtk-status`), every Bash
+      command Claude Code, Codex, Cursor or Vibe runs is transparently rewritten
+      through `rtk` first -- no behavior change needed from you. Non-Bash tools
+      and `WebSearch` are out of scope; use explicit `rtk <cmd>` there.
+
       `rtk bypass -- <command>`: run a command with zero filtering, still
       tracked in `rtk gain`. Only when filtered output is actually
       insufficient -- exact byte-for-byte content needed, full output to
@@ -73,7 +52,7 @@ let
       from habit, caution, or a feeling you "should" see more.
 
       Savings summary: `rtk gain`.
-    '';
+  '';
 
   codexHooksDoctor = pkgs.writeShellScriptBin "codex-hooks-doctor" ''
     set -u
@@ -290,11 +269,10 @@ in
     ];
 
     home.file = {
-      ".codex/AGENTS.md".text = rtkInstructionsFor "codex";
-      ".vibe/AGENTS.md".text = rtkInstructionsFor "vibe";
-      ".claude/CLAUDE.md".text = rtkInstructionsFor "claude";
       ".config/opencode/plugins/rtk.ts".source = opencodePluginSource;
     };
+
+    agentInstructions.text = rtkInstructions;
 
     # Self-cleaning, default-on (opt-out) activation for the Claude hook -- mirrors the
     # hosts/shared/claude-code.nix pattern from earlier this session: the script always

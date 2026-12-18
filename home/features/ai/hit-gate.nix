@@ -190,9 +190,7 @@ in
   };
 
   config = mkIf cfg.enable {
-    home.file.".codex/AGENTS.md".text = hitGateInstructions;
-    home.file.".vibe/AGENTS.md".text = hitGateInstructions;
-    home.file.".claude/CLAUDE.md".text = hitGateInstructions;
+    agentInstructions.text = hitGateInstructions;
     home.file.".config/opencode/AGENTS.md".text = hitGateInstructions;
 
     home.packages = [

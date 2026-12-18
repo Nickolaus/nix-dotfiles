@@ -21,11 +21,8 @@ let
     cache_dir="''${XDG_CACHE_HOME:-$HOME/.cache}/codebase-memory-mcp/repos/$slug-$hash"
   '';
 
-  # Contributed to the *global* instructions files that caveman.nix also writes
-  # (.codex/AGENTS.md, .claude/CLAUDE.md, .vibe/AGENTS.md). Both modules
-  # independently set `home.file.<path>.text`, which Home Manager merges via
-  # `types.lines` (string concatenation) -- no shared registry needed, each
-  # feature just owns its own section.
+  # This module's section of the shared global instructions
+  # (agent-instructions.nix).
   codebaseMemoryInstructions = ''
 
     ## Codebase Memory (repo-scoped structural graph)
@@ -52,9 +49,7 @@ let
   '';
 in
 {
-  home.file.".codex/AGENTS.md".text = codebaseMemoryInstructions;
-  home.file.".vibe/AGENTS.md".text = codebaseMemoryInstructions;
-  home.file.".claude/CLAUDE.md".text = codebaseMemoryInstructions;
+  agentInstructions.text = codebaseMemoryInstructions;
 
   home.packages = [
     codebaseMemoryMcpPackage

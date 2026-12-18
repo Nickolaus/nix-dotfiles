@@ -41,8 +41,6 @@ in
     };
 
   config = mkIf cfg.enable {
-    home.file.".codex/AGENTS.md".text = codingBehaviorInstructions;
-    home.file.".vibe/AGENTS.md".text = codingBehaviorInstructions;
-    home.file.".claude/CLAUDE.md".text = codingBehaviorInstructions;
+    agentInstructions.text = codingBehaviorInstructions;
   };
 }

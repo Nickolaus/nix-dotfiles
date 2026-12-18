@@ -84,9 +84,7 @@ in
   };
 
   config = mkIf (cfg.enable && ghidraSupported) {
-    home.file.".codex/AGENTS.md".text = ghidraInstructions;
-    home.file.".vibe/AGENTS.md".text = ghidraInstructions;
-    home.file.".claude/CLAUDE.md".text = ghidraInstructions;
+    agentInstructions.text = ghidraInstructions;
 
     home.packages = [
       cfg.package
