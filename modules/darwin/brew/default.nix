@@ -58,6 +58,7 @@
       "android-platform-tools" # Official Android SDK platform-tools; newer than nixpkgs android-tools
       "openmtp" # Android MTP file transfer on macOS; use for phone storage access over USB
       "hammerspoon" # Automation tool for macOS, requires system access
+      "alt-tab" # Windows-style Alt+Tab window switcher on its default Option+Tab (Option = PC Alt key, command key on Mac keyboards); needs Accessibility, Screen Recording optional (thumbnails)
       "gitify" # GitHub notifications app for macOS
       "sourcetree" # Git GUI client, not available in nixpkgs
       "babeledit" # Localization editor for translating apps and websites

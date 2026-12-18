@@ -15,6 +15,9 @@
     show-process-indicators = true;
     orientation = "bottom";
     mru-spaces = false;
+    # Mission Control shows the windows AeroSpace parks in a screen corner
+    # far too small unless they are grouped by app (AeroSpace guide).
+    expose-group-apps = true;
   };
   security.pam.services.sudo_local.touchIdAuth = true;
 
@@ -43,15 +46,13 @@
       DSDontWriteUSBStores = true;
     };
     "com.apple.spaces" = {
-      # Disable displays from spanning across multiple desktops/spaces
-      # 
-      # This prevents windows from spanning across monitors when using Mission Control
-      # or desktop spaces, which is essential for proper AeroSpace window management.
-      # AeroSpace assigns specific workspaces to specific monitors (see ../aerospace/default.nix)
-      # and spans-displays interferes with this by allowing windows to stretch across displays.
+      # false keeps "Displays have separate Spaces" on: each display has its
+      # own Spaces and menu bar, and no window spans two displays. The
+      # AeroSpace guide recommends true (one Space for all displays) for
+      # more stable focus; true shows the menu bar on the main display only.
       #
       # Equivalent to: defaults write com.apple.spaces spans-displays -bool false && killall SystemUIServer
-      # ⚠️ IMPORTANT: Requires logout to take effect after first installation
+      # ⚠️ IMPORTANT: Requires logout to take effect after a change
       spans-displays = false;
     };
     "com.apple.AdLib" = {

@@ -20,41 +20,40 @@ A comprehensive reference for all the enhanced tools in your nix-dotfiles config
 
 ## 🖥️ Monitor Management
 
-### AeroSpace + Hammerspoon Integration
+### AeroSpace Workspaces
 
-**Automatic monitor detection and window layout management for external displays.**
+**AeroSpace places five workspaces on the connected monitors and moves each workspace back to its monitor when you dock.**
 
-#### Key Features
-- **Intelligent Detection**: Automatically detects LG HDR 4K and other external monitors
-- **Dynamic Layouts**: Switches between horizontal and vertical window splits based on display orientation
-- **Hot-Plug Support**: Responds to monitor connection/disconnection events
-- **Workspace Assignment**: Workspaces 6, 7, 8 are assigned to external monitors
-
-#### Keyboard Shortcuts
+#### Workspace Placement
 ```bash
-# Manual layout trigger
-Alt + Shift + M      # Force re-detect monitors and apply appropriate layouts
-
-# Workspace navigation (External monitor workspaces)
-Alt + F1             # Switch to workspace 6 (LG HDR 4K)
-Alt + F2             # Switch to workspace 7 (LG HDR 4K)  
-Alt + F3             # Switch to workspace 8 (LG HDR 4K)
-
-# Move windows to external monitor workspaces
-Alt + Shift + F1     # Move window to workspace 6 and follow
-Alt + Shift + F2     # Move window to workspace 7 and follow
-Alt + Shift + F3     # Move window to workspace 8 and follow
+# Main + built-in:               1-3 main, 4-5 built-in
+# Main + LG HDR 4K + built-in:   1-3 main, 4 built-in, 5 LG HDR 4K
+# Built-in only:                 1-5 built-in
+# Windows on the portrait LG HDR 4K stack vertically.
 ```
 
-#### Automatic Behavior
-```bash
-# When LG HDR 4K is connected (Portrait mode):
-# - Workspaces 6, 7, 8 use horizontal splits (windows stack vertically)
-# - Perfect for rotated 4K displays
+#### Keyboard Shortcuts
+Keys are named by their position on a PC keyboard, which the modifier remap
+(`home/features/darwin/keybindings/default.nix`) makes the same on every keyboard:
 
-# When LG HDR 4K is disconnected (Laptop only):
-# - Workspaces 6, 7, 8 use vertical splits (windows arrange side-by-side)
-# - Optimized for laptop screen aspect ratio
+| Key | macOS sees | CHERRY PC keyboard | Built-in / MX Keys |
+|-----|------------|--------------------|--------------------|
+| Ctrl | Command | Ctrl | control key |
+| Win | Control | Win | option key |
+| Alt | Option | Alt | command key |
+
+AeroSpace binds macOS Control, i.e. **Win**:
+```bash
+Win + 1..5               # Switch to workspace 1-5
+Win + Shift + 1..5       # Move window to workspace 1-5 and follow
+Win + Arrows             # Focus window (macOS Mission Control/Spaces arrow shortcuts are disabled)
+Win + Shift + Arrows     # Move window
+Win + Shift + P / N      # Previous / next workspace
+Win + Alt + Left/Right   # Focus monitor
+Win + T                  # Toggle tiles horizontal/vertical
+Alt + F4                 # Close focused window
+Alt + Tab                # Window switcher (AltTab app)
+Ctrl + Tab               # Next tab in the app (Hammerspoon TabSwitch.lua; macOS Cmd+Tab switcher disabled)
 ```
 
 #### Monitoring & Debugging
@@ -63,32 +62,20 @@ Alt + Shift + F3     # Move window to workspace 8 and follow
 pgrep -fl aerospace
 
 # View current workspace
-/run/current-system/sw/bin/aerospace list-workspaces --focused
+aerospace list-workspaces --focused
+
+# Show which monitor holds each workspace
+aerospace list-workspaces --all --format '%{workspace} %{monitor-name}'
 
 # List windows in workspace
-/run/current-system/sw/bin/aerospace list-windows --workspace 6
-
-# Hammerspoon Console (for debug logs)
-# Open Hammerspoon app → Console
-# Look for "MonitorManager" messages
+aerospace list-windows --workspace 5
 ```
 
 #### Configuration Files
 - **AeroSpace Config**: `modules/darwin/aerospace/default.nix`
-- **Monitor Detection**: `home/features/darwin/keybindings/hammerspoon/config/MonitorManager.lua`
-- **Initialization**: `home/features/darwin/keybindings/hammerspoon/config/init.lua`
 
 #### Troubleshooting
 ```bash
-# Force trigger monitor detection
-Alt + Shift + M
-
-# Check Hammerspoon console for errors
-# Open Hammerspoon → Console
-
-# Test monitor detection manually (in Hammerspoon console)
-MonitorManager.applyLayouts()
-
 # Restart AeroSpace service
 launchctl kickstart -k gui/$(id -u)/org.nixos.aerospace
 

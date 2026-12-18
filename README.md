@@ -631,8 +631,7 @@ Per-keyboard modifier mappings are applied in `home/features/darwin/keybindings/
   - **Control** <-> **Command**
   - **Alt/Option** unchanged
 - **Office Logitech MX Keys (`046D:B35B`, macOS profile `1133-45915-0`)**:
-  - **Control** <-> **Command**
-  - **Alt/Option** unchanged
+  - Same 3-cycle as the built-in keyboard (its raw keys are Mac-ordered)
   - **Caps Lock** explicitly remains **Caps Lock**
 
 #### Notes
@@ -664,40 +663,32 @@ chsh -s /run/current-system/sw/bin/fish  # or your preferred shell
 #### PhpStorm Keymap
 This setup expects the **XWin Keymap** plugin to be installed in PhpStorm (JetBrains Marketplace). The keymap CSV is managed in `home/features/editors/phpstorm/winx_keymap.csv`, but the plugin still needs a one-time manual install.
 
-### 🖥️ Monitor Management (AeroSpace + Hammerspoon)
+### 🖥️ Monitor Management (AeroSpace)
 
-This configuration includes intelligent monitor detection and automatic window layout management for external displays.
+AeroSpace places five workspaces on whichever monitors are connected and moves each workspace back to its monitor when you dock.
 
-#### Features
-- **Automatic Detection**: Detects when external monitors are connected/disconnected
-- **Smart Layouts**: Automatically applies appropriate window layouts based on monitor orientation
-- **LG HDR 4K Support**: Special handling for portrait-oriented displays
+#### Workspaces
+| Setup | Main | Built-in | LG HDR 4K |
+|-------|------|----------|-----------|
+| Main + built-in | 1-3 | 4-5 | – |
+| Main + LG HDR 4K + built-in | 1-3 | 4 | 5 |
+| Built-in only | 1-5 | – | – |
 
-#### How It Works
-- **Portrait Display (LG HDR 4K)**: Automatically uses horizontal splits (windows stack vertically)
-- **Laptop Display**: Uses vertical splits (windows arrange side-by-side)
-- **Hot-Plugging**: Detects monitor changes and reapplies layouts automatically
-
-#### Manual Control
-- **`Alt + Shift + M`**: Manually trigger layout detection and application
-- **Debug**: Check Hammerspoon console for detailed monitoring logs
+- AeroSpace binds macOS Control: the Win key on the CHERRY PC keyboard, the option key on the built-in keyboard and MX Keys (see the key table in `TOOLS_CHEATSHEET.md`).
+- `Win+1`-`Win+5` switch to workspaces 1-5; add `Shift` to move the window there and follow it.
+- `Win+Arrows` move focus and `Win+Shift+Arrows` move the window. The macOS Mission Control, App Exposé and Space-switching arrow shortcuts are disabled for this (`home/features/darwin/keybindings/default.nix`); Mission Control stays on `F3` and the trackpad.
+- Windows on the portrait LG HDR 4K stack vertically (`default-root-container-orientation = "auto"`).
 
 #### Configuration Files
-- **AeroSpace**: `modules/darwin/aerospace/default.nix` (keyboard shortcuts)
-- **Monitor Logic**: `home/features/darwin/keybindings/hammerspoon/config/MonitorManager.lua`
-- **Workspaces**: Workspaces 6, 7, 8 are assigned to external monitors
+- **AeroSpace**: `modules/darwin/aerospace/default.nix` (workspaces, shortcuts, app rules)
 
 #### Troubleshooting
 ```bash
 # Check if AeroSpace is running
 pgrep -fl aerospace
 
-# View Hammerspoon console logs
-# Open Hammerspoon app → Console (to see monitor detection messages)
-
-# Test manual trigger
-# Press Alt + Shift + M or run in Hammerspoon console:
-MonitorManager.applyLayouts()
+# Show which monitor holds each workspace
+aerospace list-workspaces --all --format '%{workspace} %{monitor-name}'
 ```
 
 ### 🖱️ Mouse Gesture Automation (Logitech MX Master 3S)
@@ -713,11 +704,11 @@ Configure your MX Master 3S gesture button to trigger workspace and window manag
 
 | **Gesture** | **Action** | **Keystroke** | **Function** |
 |-------------|------------|---------------|--------------|
-| **← Left**  | Send Keys  | `Alt+Shift+P` | Previous workspace |
-| **→ Right** | Send Keys  | `Alt+Shift+N` | Next workspace |
+| **← Left**  | Send Keys  | `Ctrl+Shift+P` | Previous workspace |
+| **→ Right** | Send Keys  | `Ctrl+Shift+N` | Next workspace |
 | **↑ Up**    | Send Keys  | `Cmd+Ctrl+F` | **Toggle Fullscreen** |
 | **↓ Down**  | Send Keys  | `Cmd+Shift+X` | **Shottr area capture** |
-| **Click Only** | Send Keys  | `Ctrl+↑` | **Mission Control** (window overview) |
+| **Click Only** | Mission Control | – | **Mission Control** (window overview) |
 
 #### 🎯 Why This Setup Works Great
 
@@ -773,12 +764,8 @@ hs -c 'for _, h in ipairs(hs.hotkey.getHotkeys()) do if h.msg and string.match(h
 - `Super+Print`: area capture saved to `~/Pictures`
 
 **Window Management Alternatives:**
-- **Up**: `Alt+Shift+Space` → Toggle floating/tiling layout (Aerospace-specific)
+- **Up**: `Ctrl+Shift+Space` → Toggle floating/tiling layout (AeroSpace)
 - **Down**: `Cmd+H` → Hide current app (more reversible than minimize)
-
-**Quick Access Alternatives:**
-- **Up**: `Alt+Enter` → Open new terminal
-- **Down**: `Alt+B` → Open Chrome browser
 
 **Click-Only Alternatives:**
 - **Click**: `Alt+Tab` → App switcher
@@ -795,8 +782,8 @@ hs -c 'for _, h in ipairs(hs.hotkey.getHotkeys()) do if h.msg and string.match(h
 #### ✅ Why This Works
 
 1. **Display-agnostic**: No directional confusion with rotated/portrait monitors
-2. **Universal shortcuts**: `Cmd+Ctrl+F` and `Ctrl+↑` work system-wide in all apps
-3. **Intuitive mapping**: Up = bigger (fullscreen), Down = overview (Mission Control)
+2. **Universal shortcuts**: `Cmd+Ctrl+F` and the Mission Control action work system-wide in all apps
+3. **Intuitive mapping**: Up = bigger (fullscreen), Down = screenshot, Click = overview (Mission Control)
 4. **Reliable**: Uses standard HID keyboard events
 5. **Integrated**: Leverages existing Aerospace workspace shortcuts  
 6. **Conflict-free**: No event interception issues

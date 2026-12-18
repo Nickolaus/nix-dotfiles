@@ -19,7 +19,7 @@
     "@\UF701" = "moveParagraphForward:";                         // Ctrl + Down
     "@$\UF701" = "moveParagraphForwardAndModifySelection:";      // Ctrl + Shift + Down
 
-    "@\b" = "deleteWordBackward:";                               // Ctrl + Backspace
+    "@\177" = "deleteWordBackward:";                             // Ctrl + Backspace
     "@\UF728" = "deleteWordForward:";                            // Ctrl + Delete
 
     "^@\UF702" = "moveToBeginningOfLine:";                      // Ctrl+Alt + Left (built-in)

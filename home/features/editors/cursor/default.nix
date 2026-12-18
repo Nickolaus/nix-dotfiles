@@ -133,6 +133,35 @@
         "command": "editor.action.blockComment",
         "when": "editorTextFocus && !editorReadonly"
       },
+      // Recent-editor switcher on physical Ctrl+Tab (logical Cmd+Tab); hold
+      // Ctrl and press Tab again to cycle, release to open. macOS's Cmd+Tab
+      // app switcher is disabled (home/features/darwin/keybindings).
+      {
+        "key": "cmd+tab",
+        "command": "workbench.action.quickOpenPreviousRecentlyUsedEditorInGroup",
+        "when": "!activeEditorGroupEmpty && !inEditorsPicker"
+      },
+      {
+        "key": "cmd+shift+tab",
+        "command": "workbench.action.quickOpenLeastRecentlyUsedEditorInGroup",
+        "when": "!activeEditorGroupEmpty && !inEditorsPicker"
+      },
+      {
+        "key": "cmd+tab",
+        "command": "workbench.action.quickOpenNavigateNextInEditorPicker",
+        "when": "inEditorsPicker && inQuickOpen"
+      },
+      {
+        "key": "cmd+shift+tab",
+        "command": "workbench.action.quickOpenNavigatePreviousInEditorPicker",
+        "when": "inEditorsPicker && inQuickOpen"
+      },
+      // Completion on physical Ctrl+Space (logical Cmd+Space).
+      {
+        "key": "cmd+space",
+        "command": "editor.action.triggerSuggest",
+        "when": "textInputFocus && !editorReadonly"
+      },
       // Delete word on physical Ctrl+Backspace/Delete (logical Cmd+Backspace/Delete).
       {
         "key": "cmd+backspace",

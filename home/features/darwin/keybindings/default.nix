@@ -80,5 +80,31 @@ in
         run /usr/bin/killall cfprefsd || true
       ''}
     '';
+    # With the modifier remap, these macOS system shortcuts shadow keys this
+    # setup binds itself, so remapKeys disables them and turning it off
+    # enables them again:
+    # - 1/2 Cmd(+Shift)+Tab app switcher: physical Ctrl+Tab arrives as Cmd+Tab,
+    #   which Hammerspoon turns into Ctrl+Tab (TabSwitch.lua); AltTab owns
+    #   Option+Tab window switching.
+    # - 32/34 Mission Control, 33/35 App Exposé, 79-82 switching Spaces on
+    #   ctrl(-shift)-arrows, which AeroSpace binds to window focus and move.
+    # - 64/65 Spotlight on Cmd(+Option)+Space: physical Ctrl+Space is code
+    #   completion in the IDEs.
+    # -dict-add writes only these ids and keeps every other entry of
+    # AppleSymbolicHotKeys; writing the whole key (CustomUserPreferences)
+    # would reset the rest. Mission Control stays on the F3 key and the
+    # trackpad.
+    shadowedSystemHotkeys = lib.hm.dag.entryAfter [ "writeBoundary" "keyboardModifierMapping" ] ''
+      enabled=${if remapKeys then "false" else "true"}
+      for spec in 1:48:1048576 2:48:1179648 \
+                  32:126:8650752 33:125:8650752 34:126:8781824 35:125:8781824 \
+                  64:49:1048576 65:49:1572864 \
+                  79:123:8650752 80:123:8781824 81:124:8650752 82:124:8781824; do
+        IFS=: read -r id key mods <<< "$spec"
+        run /usr/bin/defaults write com.apple.symbolichotkeys AppleSymbolicHotKeys -dict-add "$id" \
+          "<dict><key>enabled</key><$enabled/><key>value</key><dict><key>parameters</key><array><integer>65535</integer><integer>$key</integer><integer>$mods</integer></array><key>type</key><string>standard</string></dict></dict>"
+      done
+      run /System/Library/PrivateFrameworks/SystemAdministration.framework/Resources/activateSettings -u
+    '';
   };
 }
