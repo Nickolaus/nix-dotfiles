@@ -87,6 +87,11 @@ let
     lib.intersectLists (lib.attrNames sshKeySecrets) (lib.attrNames inlineSecrets);
 
   cloudflareMcpTokenPath = "${config.home.homeDirectory}/.config/mcp/cloudflare_mcp_token";
+  # GITHUB_MCP_TOKEN is not a sops secret: it is the gh CLI's own login token,
+  # read from gh's keyring, so `gh auth login` is the only setup step. The
+  # GitHub MCP server in hosts/shared/ai-agents.nix reads it for every client.
+  githubMcpTokenCommand = "${pkgs.gh}/bin/gh auth token --hostname github.com";
+  ghHostsPath = "${config.xdg.configHome}/gh/hosts.yml";
   launchdMcpEnvNames = [
     "UNIFI_NETWORK_USERNAME"
     "UNIFI_NETWORK_PASSWORD"
@@ -96,6 +101,7 @@ let
     "GRAFANA_SERVICE_ACCOUNT_TOKEN"
     "CONTEXT7_API_KEY"
     "CLOUDFLARE_MCP_TOKEN"
+    "GITHUB_MCP_TOKEN"
   ];
   launchdMcpEnvNamesShell = lib.concatMapStringsSep " " lib.escapeShellArg launchdMcpEnvNames;
   mcpEnvUnset = pkgs.writeShellScriptBin "hm-unset-mcp-env" ''
@@ -160,6 +166,12 @@ let
     set_secret_env GRAFANA_SERVICE_ACCOUNT_TOKEN ${lib.escapeShellArg config.sops.secrets.grafana_service_account_token.path}
     set_secret_env CONTEXT7_API_KEY ${lib.escapeShellArg config.sops.secrets.context7_api_key.path}
     set_secret_env CLOUDFLARE_MCP_TOKEN ${lib.escapeShellArg cloudflareMcpTokenPath}
+
+    if github_mcp_token="$(${githubMcpTokenCommand} 2>/dev/null)" && [[ -n "$github_mcp_token" ]]; then
+      /bin/launchctl setenv GITHUB_MCP_TOKEN "$github_mcp_token"
+    else
+      echo "Skipping GITHUB_MCP_TOKEN; gh is not logged in to github.com" >&2
+    fi
   '';
 in
 {
@@ -205,6 +217,13 @@ in
     if test -r "$cloudflare_mcp_token_path"
       set -gx CLOUDFLARE_MCP_TOKEN (${pkgs.coreutils}/bin/tr -d '\n' < "$cloudflare_mcp_token_path")
     end
+
+    # Inherited from launchd or a parent shell when already set; only the
+    # first shell pays for the gh call.
+    if not set -q GITHUB_MCP_TOKEN
+      set -l github_mcp_token (${githubMcpTokenCommand} 2>/dev/null)
+      and set -gx GITHUB_MCP_TOKEN $github_mcp_token
+    end
   '';
 
   home.activation.clearMcpEnvBeforeLaunchAgents = lib.mkIf pkgs.stdenv.hostPlatform.isDarwin
@@ -232,6 +251,7 @@ in
         config.sops.secrets.grafana_service_account_token.path
         config.sops.secrets.context7_api_key.path
         config.sops.secrets.cloudflare_mcp_token.path
+        ghHostsPath
       ];
       ProcessType = "Background";
       StandardOutPath = "${config.home.homeDirectory}/Library/Logs/mcp-env/launchd.log";

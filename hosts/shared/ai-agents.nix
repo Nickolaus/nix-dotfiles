@@ -290,27 +290,6 @@ let
         description = "Environment variable containing a bearer token for HTTP MCP servers that require bearer-token authentication.";
       };
 
-      # Codex browser login for a pre-registered OAuth app. Client id and secret
-      # stay in the user Codex config, not here: this file is copied into the
-      # world-readable Nix store. The prune step keeps those two keys.
-      oauth = mkOption {
-        type = types.nullOr (types.submodule {
-          options = {
-            callbackUrl = mkOption {
-              type = types.str;
-              description = "Exact loopback redirect URI registered on the OAuth app.";
-            };
-
-            callbackPort = mkOption {
-              type = types.port;
-              description = "Listener port. Must be the port in callbackUrl.";
-            };
-          };
-        });
-        default = null;
-        description = "Pre-registered OAuth client callback for Codex browser login. When set, Codex does not also send bearerTokenEnvVar.";
-      };
-
       inheritEnv = mkOption {
         type = types.listOf types.str;
         default = [ ];
@@ -442,26 +421,14 @@ in
           inheritEnv = [ "CONTEXT7_API_KEY" ];
         };
         # GitHub's authorization server does not support dynamic client
-        # registration, so `codex mcp login github` only works with a
-        # pre-registered OAuth app. The callback id is the urlsafe-base64 of
-        # the first 9 bytes of SHA-256("https://api.githubcopilot.com/mcp/"):
-        # Codex drops a redirect whose last path segment is not that id and
-        # then binds a random port GitHub will not accept.
-        #
-        # No bearerTokenEnvVar here any more (dropped GITHUB_MCP_PAT and
-        # everything that wired it: the sops secret, its env-var export, the
-        # fish shellInit block, the Darwin launchd watch path -- see
-        # home/features/secrets/default.nix history). Claude, Cursor, and
-        # Vibe each do their own native OAuth login (`claude mcp login
-        # github`, Cursor's IDE-side OAuth prompt, `vibe mcp add`'s default
-        # browser login) instead of a shared static token.
+        # registration, so a browser login needs a pre-registered OAuth app
+        # per client. Every client sends the gh CLI's own login token instead:
+        # home/features/secrets/default.nix exports GITHUB_MCP_TOKEN from
+        # `gh auth token`, so `gh auth login` is the only setup step.
         github = {
           type = "http";
           url = "https://api.githubcopilot.com/mcp/";
-          oauth = {
-            callbackUrl = "http://127.0.0.1:33418/callback/ymAt1Jnt6ghN";
-            callbackPort = 33418;
-          };
+          bearerTokenEnvVar = "GITHUB_MCP_TOKEN";
         };
         # Browser automation -- not natively registered, reachable together via
         # aiAgents.mcpProfiles.web.
