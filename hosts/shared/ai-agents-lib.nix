@@ -42,13 +42,14 @@ rec {
   # `~/.codex/AGENTS.md`, Vibe `~/.vibe/AGENTS.md`, OpenCode
   # `~/.config/opencode/AGENTS.md` (opencode.ai/docs/rules #scope; without it OpenCode
   # falls back to ~/.claude/CLAUDE.md), pi `~/.pi/agent/AGENTS.md` (docs.pi.dev/latest/
-  # configuration #agent-directory).
-  instructionFiles = {
-    codex = ".codex/AGENTS.md";
-    claude = ".claude/CLAUDE.md";
-    vibe = ".vibe/AGENTS.md";
-    opencode = ".config/opencode/AGENTS.md";
-    pi = ".pi/agent/AGENTS.md";
+  # configuration #agent-directory). Claude Code reads `CLAUDE.md` in each of its
+  # config directories (`claudeConfigDirsFor`), so it gets one path per directory.
+  instructionFilesFor = claudeConfigDirs: {
+    codex = [ ".codex/AGENTS.md" ];
+    claude = map (dir: "${dir}/CLAUDE.md") claudeConfigDirs;
+    vibe = [ ".vibe/AGENTS.md" ];
+    opencode = [ ".config/opencode/AGENTS.md" ];
+    pi = [ ".pi/agent/AGENTS.md" ];
   };
 
   # Package-manager launched MCP/runtime packages must be pinned in one place,
@@ -284,7 +285,29 @@ rec {
         ++ args;
     };
 
-  # Per-client user-level skill directory. `codex`, `vibe`, `opencode` and `pi` all
+  # Claude Code config directories (aiAgents.targets.claude.configDirs), or
+  # the default one when the system config does not define aiAgents.
+  claudeConfigDirsFor = aiCfg:
+    if aiCfg != null then aiCfg.targets.claude.configDirs else [ ".claude" ];
+
+  # Claude Code keeps `.claude.json` in $HOME for the default `.claude`
+  # directory and inside the directory for any other `CLAUDE_CONFIG_DIR`.
+  claudeJsonPath = home: dir:
+    if dir == ".claude" then "${home}/.claude.json" else "${home}/${dir}/.claude.json";
+
+  # Shell lines that point Claude Code at one config directory: the default
+  # directory must run with CLAUDE_CONFIG_DIR unset, or Claude Code would
+  # look for `.claude.json` inside it.
+  claudeConfigDirEnv = dir:
+    if dir == ".claude" then "unset CLAUDE_CONFIG_DIR"
+    else ''export CLAUDE_CONFIG_DIR="$HOME/${dir}"'';
+
+  # Wrapper command for a non-default directory: `.claude-personal` gives
+  # `claude-personal`.
+  claudeWrapperName = dir: lib.removePrefix "." dir;
+
+  # Per-client user-level skill directories; Claude Code gets one per config
+  # directory. `codex`, `vibe`, `opencode` and `pi` all
   # implement the Agent Skills spec and read `~/.agents/skills/` directly, so they share
   # one rendered copy instead of a per-client duplicate:
   #   - OpenCode: "Global compatibility: ~/.claude/skills, ~/.agents/skills"
@@ -294,19 +317,17 @@ rec {
   # OpenCode and pi additionally scan their own and the Claude directory, so rendering a
   # skill to more than one of those would only create same-ID duplicates: pi keeps the
   # first-discovered copy and warns, and OpenCode makes the later source win.
-  skillTargetDir = target: {
-    codex = ".agents/skills";
-    claude = ".claude/skills";
-    cursor = ".cursor/skills";
-    vibe = ".agents/skills";
-    opencode = ".agents/skills";
-    pi = ".agents/skills";
+  skillTargetDirs = claudeConfigDirs: target: {
+    codex = [ ".agents/skills" ];
+    claude = map (dir: "${dir}/skills") claudeConfigDirs;
+    cursor = [ ".cursor/skills" ];
+    vibe = [ ".agents/skills" ];
+    opencode = [ ".agents/skills" ];
+    pi = [ ".agents/skills" ];
   }.${target};
 
-  skillTargetPath = target: name: "${skillTargetDir target}/${name}";
-
-  renderedSkillPathsFor = enabledTargets: name: skill:
-    lib.unique (map (target: skillTargetPath target name) (
+  renderedSkillPathsFor = claudeConfigDirs: enabledTargets: name: skill:
+    lib.unique (concatMap (target: map (dir: "${dir}/${name}") (skillTargetDirs claudeConfigDirs target)) (
       builtins.filter
         (target: builtins.elem target enabledTargets && builtins.elem target skill.targets)
         clientTargets

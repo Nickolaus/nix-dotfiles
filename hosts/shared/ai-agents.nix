@@ -348,8 +348,27 @@ in
         default = true;
       };
 
-      claude.enable = mkEnableOption "Claude Code configuration rendering" // {
-        default = true;
+      claude = {
+        enable = mkEnableOption "Claude Code configuration rendering" // {
+          default = true;
+        };
+
+        configDirs = mkOption {
+          type = types.addCheck (types.listOf types.str)
+            (dirs: dirs != [ ] && builtins.head dirs == ".claude");
+          default = [ ".claude" ];
+          example = [ ".claude" ".claude-personal" ];
+          description = ''
+            Claude Code config directories relative to $HOME, one per claude.ai
+            account (Claude Code's `CLAUDE_CONFIG_DIR`). The first must be the
+            default `.claude`. Every Nix-managed Claude file, skill, hook, setting
+            and MCP server is rendered into each directory; login, history,
+            projects and plugins stay per directory. Each further directory gets a
+            wrapper command named after it without the dot (`.claude-personal`
+            gives `claude-personal`) that starts `claude` with
+            `CLAUDE_CONFIG_DIR` set.
+          '';
+        };
       };
 
       cursor.enable = mkEnableOption "Cursor configuration rendering" // {
