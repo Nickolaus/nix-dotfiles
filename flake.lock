@@ -337,17 +337,17 @@
     "nickolaus-skills": {
       "flake": false,
       "locked": {
-        "lastModified": 1797522883,
-        "narHash": "sha256-tDbzPRWf9l5VRhmM/er0SH2rg2AHt3q9uUhVg/5VOHs=",
+        "lastModified": 1797581528,
+        "narHash": "sha256-6Sz6VoB6QYewob2hL7Q67asgV9cWHChIVgEFZZEPWnc=",
         "owner": "Nickolaus",
         "repo": "skills",
-        "rev": "e1557a50d533e692618b3f5c5928001e831e5d59",
+        "rev": "5febe01c6c8ec46de7c476dc079f7497157f2e25",
         "type": "github"
       },
       "original": {
         "owner": "Nickolaus",
         "repo": "skills",
-        "rev": "e1557a50d533e692618b3f5c5928001e831e5d59",
+        "rev": "5febe01c6c8ec46de7c476dc079f7497157f2e25",
         "type": "github"
       }
     },
