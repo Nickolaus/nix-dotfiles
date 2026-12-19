@@ -22,7 +22,7 @@
 # add --delete-current: that flag opts back into the old behaviour.
 #
 # determinate-nixd stays on `automatic` as the low-disk safety net between runs;
-# see hosts/shared/determinate.nix.
+# see hosts/shared/determinate-darwin.nix.
 
 let
   retentionDays = 45;
@@ -46,7 +46,7 @@ let
 
     df -Pk /nix/store | awk 'NR == 2 { printf "before: %.1f GiB free\n", $4 / 1024 / 1024 }'
 
-    # No --optimise: auto-optimise-store is on (hosts/shared/determinate.nix), so
+    # No --optimise: auto-optimise-store is on (hosts/shared/determinate-darwin.nix), so
     # paths are hard-linked as they are written and an optimise pass reclaims
     # nothing while still hashing the whole store. Measured on this host:
     # "hard linking is currently saving 20.8 GiB" alongside

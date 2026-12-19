@@ -6,7 +6,7 @@
     ./disko.nix
     ./users.nix
     ../shared/ai-agents-default.nix
-    ../shared/determinate.nix
+    ../shared/nix-settings-nixos.nix
     ../shared/fonts.nix
     ../../modules/nixos/hyprland
     ../../modules/nixos/impermanence
@@ -195,34 +195,21 @@
   # Allow unfree packages (NVIDIA drivers, Slack, etc.)
   nixpkgs.config.allowUnfree = true;
 
-  # Nix configuration
-  nix = {
-    settings = {
-      experimental-features = [ "nix-command" "flakes" ];
-      trusted-users = [ "root" "C.Hessel" ];
-      auto-optimise-store = true;
-
-      # Binary cache configuration
-      substituters = [
-        "https://cache.nixos.org"
-        "https://nix-community.cachix.org"
-        "https://hyprland.cachix.org"
-      ];
-      trusted-public-keys = [
-        "cache.nixos.org-1:6NCHdD59X431o0gWypbMrAURkbJ16ZPMQFGspcDShjY="
-        "nix-community.cachix.org-1:mB9FSh9qf2dCimDSUo8Zy7bkq5CX+/rkCWyvRCYg3Fs="
-        "hyprland.cachix.org-1:a7pgxzMz7+chwVL3/pzj6jIBMioiJM7ypFP8PwtkuGc="
-      ];
-    };
-
-    # Garbage collection. Retained generations are live GC roots, so this
-    # retention is the upper bound on what the store can ever reclaim.
-    # Matches the 45d retention used by scripts/update-system.sh.
-    gc = {
-      automatic = true;
-      dates = "weekly";
-      options = "--delete-older-than 45d";
-    };
+  # Nix configuration. The store policy and garbage collection every NixOS
+  # host shares live in ../shared/nix-settings-nixos.nix; this host adds the
+  # caches its desktop stack needs, which merge with that shared list.
+  nix.settings = {
+    # Binary cache configuration
+    substituters = [
+      "https://cache.nixos.org"
+      "https://nix-community.cachix.org"
+      "https://hyprland.cachix.org"
+    ];
+    trusted-public-keys = [
+      "cache.nixos.org-1:6NCHdD59X431o0gWypbMrAURkbJ16ZPMQFGspcDShjY="
+      "nix-community.cachix.org-1:mB9FSh9qf2dCimDSUo8Zy7bkq5CX+/rkCWyvRCYg3Fs="
+      "hyprland.cachix.org-1:a7pgxzMz7+chwVL3/pzj6jIBMioiJM7ypFP8PwtkuGc="
+    ];
   };
 
   # System packages (minimal - most packages in Home Manager)

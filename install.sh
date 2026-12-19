@@ -69,9 +69,14 @@ check_determinate() {
             print_warning "Determinate daemon may have issues"
             print_step "You can check status with: sudo determinate-nixd status"
         fi
+    elif [ -f /etc/NIXOS ]; then
+        # NixOS provides Nix declaratively. Determinate is used on the macOS
+        # host only; the NixOS hosts declare their store policy through
+        # nix.settings (hosts/shared/nix-settings-nixos.nix).
+        print_success "NixOS provides Nix; Determinate Systems is darwin-only in this repository"
     else
-        print_warning "Classic Nix installation detected (not Determinate Systems)"
-        print_step "Consider upgrading to Determinate Systems for better experience"
+        print_warning "Upstream Nix installation detected (not Determinate Systems)"
+        print_step "The macOS configuration expects Determinate Systems; see hosts/shared/determinate-darwin.nix"
     fi
 }
 
@@ -200,7 +205,7 @@ main() {
         echo "  • Upgrade Nix: sudo determinate-nixd upgrade"
         echo "  • Check version: determinate-nixd version"
         echo "  • Custom config: /etc/nix/nix.custom.conf (never edit /etc/nix/nix.conf)"
-        echo "  • Dotfiles config: hosts/shared/determinate.nix"
+        echo "  • Dotfiles config: hosts/shared/determinate-darwin.nix"
     fi
 }
 

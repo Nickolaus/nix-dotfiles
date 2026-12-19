@@ -7,7 +7,7 @@
 }: {
   imports = [
     ../shared/ai-agents-default.nix
-    ../shared/determinate.nix
+    ../shared/determinate-darwin.nix
     ../shared/nix-gc-darwin.nix
     ../shared/fonts.nix
     ../../modules/darwin/aerospace

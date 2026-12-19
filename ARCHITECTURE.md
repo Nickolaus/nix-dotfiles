@@ -34,7 +34,9 @@ nix-dotfiles/
 │   │       ├── README.md          # Script documentation
 │   │       └── vm-test-setup.sh   # VM testing automation
 │   └── shared/                    # Shared system configurations
-│       ├── determinate.nix        # Nix daemon configuration
+│       ├── determinate-darwin.nix # Determinate Nix store policy for the macOS host (nix.custom.conf + collector)
+│       ├── nix-settings-nixos.nix # Nix store policy and GC for the NixOS hosts (nix.settings)
+│       ├── nix-caches.nix         # The binary cache list both platform files render
 │       └── fonts.nix              # Font configuration
 │
 ├── home/                          # Home Manager configurations
@@ -322,9 +324,9 @@ sudo determinate-nixd status
 ## Configuration Files
 
 **Nix Daemon:**
-- System config: `/etc/nix/nix.conf` (managed by Determinate Systems)
-- Custom settings: `/etc/nix/nix.custom.conf`
-- Dotfiles config: `hosts/shared/determinate.nix`
+- macOS (zoidberg, Determinate Nix): `/etc/nix/nix.conf` is owned by Determinate Systems; `/etc/nix/nix.custom.conf` is written from `hosts/shared/determinate-darwin.nix`
+- NixOS (farnsworth, bender): `/etc/nix/nix.conf` is generated from `nix.settings` in `hosts/shared/nix-settings-nixos.nix`, which also declares `nix.gc`
+- Both render the shared binary cache list from `hosts/shared/nix-caches.nix`
 
 **Flake:**
 - Main entry: `flake.nix`

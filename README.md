@@ -941,7 +941,8 @@ cat /etc/nix/nix.conf                    # Managed by Determinate (read-only)
 cat /etc/nix/nix.custom.conf             # Your custom settings (if any)
 
 # View your dotfiles Determinate config
-cat hosts/shared/determinate.nix
+cat hosts/shared/determinate-darwin.nix    # macOS (zoidberg): the Determinate-owned nix.custom.conf
+cat hosts/shared/nix-settings-nixos.nix   # NixOS hosts: nix.settings and nix.gc
 
 # Test configuration validity
 nix eval .#darwinConfigurations.zoidberg.system.config.system.stateVersion
@@ -1008,7 +1009,7 @@ sudo nix-env --list-generations --profile /nix/var/nix/profiles/system | tail -3
 **Remember**: 
 - **Determinate Systems manages** `/etc/nix/nix.conf` - never modify it manually
 - **Use** `/etc/nix/nix.custom.conf` for custom Nix configuration
-- **Your dotfiles config** is in `hosts/shared/determinate.nix`
+- **Your dotfiles config** is in `hosts/shared/determinate-darwin.nix` (macOS) or `hosts/shared/nix-settings-nixos.nix` (NixOS)
 - **Nix is designed for safe experimentation** - you can always roll back!
 
 ## 📚 Resources

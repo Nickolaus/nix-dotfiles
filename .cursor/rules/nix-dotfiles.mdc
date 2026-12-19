@@ -33,7 +33,7 @@ sudo determinate-nixd upgrade
 **Configuration Files Hierarchy:**
 - `/etc/nix/nix.conf` - **READ ONLY** (managed by Determinate Systems)
 - `/etc/nix/nix.custom.conf` - Your custom settings (if needed)
-- `hosts/shared/determinate.nix` - Your dotfiles configuration
+- `hosts/shared/determinate-darwin.nix` - Your dotfiles configuration
 
 ## 🐟 Shell Compatibility & Environment
 
@@ -125,7 +125,7 @@ sudo darwin-rebuild switch --flake ~/.config/nix-dotfiles --show-trace
 ├── flake.nix                    # Main flake configuration
 ├── hosts/                      # System-specific configurations
 │   ├── shared/                 # Shared host modules
-│   │   ├── determinate.nix     # Determinate Systems Nix configuration
+│   │   ├── determinate-darwin.nix  # Determinate Nix store policy for the macOS host
 │   │   └── fonts.nix           # Font configuration
 │   └── zoidberg/               # macOS system configuration
 ├── modules/                    # Reusable system modules
@@ -653,21 +653,21 @@ home-manager build --flake .
 # Check Determinate configuration files
 cat /etc/nix/nix.conf                    # Managed by Determinate (read-only)
 cat /etc/nix/nix.custom.conf             # Your custom settings (if any)
-cat hosts/shared/determinate.nix         # Your dotfiles config
+cat hosts/shared/determinate-darwin.nix         # Your dotfiles config
 ```
 
 ### Determinate Systems Nix Configuration
-The configuration now uses Determinate Systems Nix with custom settings in `hosts/shared/determinate.nix`:
+The configuration now uses Determinate Systems Nix with custom settings in `hosts/shared/determinate-darwin.nix`:
 
 ```nix
-# Configuration is automatically applied via hosts/shared/determinate.nix
+# Configuration is automatically applied via hosts/shared/determinate-darwin.nix
 # Key features:
 # - lazy-trees = true (performance optimization)
 # - Custom trusted users and substituters
 # - Uses nix.enable = false in host configuration
 
 # To modify Determinate Systems settings:
-vim hosts/shared/determinate.nix
+vim hosts/shared/determinate-darwin.nix
 ```
 
 ### Determinate Systems Daemon Management
@@ -707,7 +707,7 @@ sudo determinate-nixd status
 echo -e "\n=== Configuration Files ==="
 echo "Managed config: /etc/nix/nix.conf"
 echo "Custom config: /etc/nix/nix.custom.conf"
-echo "Dotfiles config: hosts/shared/determinate.nix"
+echo "Dotfiles config: hosts/shared/determinate-darwin.nix"
 
 echo -e "\n=== Current Generation ==="
 sudo nix-env --list-generations --profile /nix/var/nix/profiles/system | tail -3
@@ -721,7 +721,7 @@ sudo nix-env --list-generations --profile /nix/var/nix/profiles/system | tail -3
 - **linux/packages.nix**: Add new Linux applications (when using Linux)
 - **features/default.nix**: Add imports for new feature modules
 - **hosts/zoidberg/**: Modify system-level macOS settings (avoid environment.systemPackages for GUI apps)
-- **hosts/shared/determinate.nix**: Configure Determinate Systems Nix settings
+- **hosts/shared/determinate-darwin.nix**: Configure Determinate Systems Nix settings
 
 **⚠️ Package Placement Priority:**
 1. **GUI Applications**: Always add to `home/features/darwin/packages.nix` or `home/features/linux/packages.nix`
@@ -929,17 +929,17 @@ vim hosts/zoidberg/default.nix
 ```
 
 ### Determinate Systems Nix Configuration
-The configuration now uses Determinate Systems Nix with custom settings in `hosts/shared/determinate.nix`:
+The configuration now uses Determinate Systems Nix with custom settings in `hosts/shared/determinate-darwin.nix`:
 
 ```nix
-# Configuration is automatically applied via hosts/shared/determinate.nix
+# Configuration is automatically applied via hosts/shared/determinate-darwin.nix
 # Key features:
 # - lazy-trees = true (performance optimization)
 # - Custom trusted users and substituters
 # - Uses nix.enable = false in host configuration
 
 # To modify Determinate Systems settings:
-vim hosts/shared/determinate.nix
+vim hosts/shared/determinate-darwin.nix
 ```
 
 ### Determinate Systems Daemon Management
@@ -973,7 +973,7 @@ sudo determinate-nixd status && \
 echo -e "\n=== Configuration Files ===" && \
 echo "Managed config: /etc/nix/nix.conf" && \
 echo "Custom config: /etc/nix/nix.custom.conf" && \
-echo "Dotfiles config: hosts/shared/determinate.nix" && \
+echo "Dotfiles config: hosts/shared/determinate-darwin.nix" && \
 echo -e "\n=== Current Generation ===" && \
 sudo nix-env --list-generations --profile /nix/var/nix/profiles/system | tail -3
 ```
@@ -1095,7 +1095,7 @@ sudo nix-env --list-generations --profile /nix/var/nix/profiles/system
 ### File Locations Reference
 - **Main flake**: `flake.nix`
 - **macOS system config**: `hosts/zoidberg/`
-- **Shared host modules**: `hosts/shared/` (includes `determinate.nix`)
+- **Shared host modules**: `hosts/shared/` (includes `determinate-darwin.nix` and `nix-settings-nixos.nix`)
 - **User packages**: `home/features/packages.nix`
 - **macOS GUI apps**: `home/features/darwin/packages.nix`
 - **Feature modules**: `home/features/`
@@ -1112,7 +1112,7 @@ This configuration has been migrated from traditional Nix to Determinate Systems
 
 - **Installation**: Use GUI installer from https://install.determinate.systems/determinate-pkg/stable/Universal
 - **Updates**: Use `sudo determinate-nixd upgrade` for daemon updates
-- **Configuration**: Settings in `hosts/shared/determinate.nix` and `/etc/nix/nix.custom.conf`
+- **Configuration**: Settings in `hosts/shared/determinate-darwin.nix` and `/etc/nix/nix.custom.conf`
 - **Management**: Use `sudo determinate-nixd status` for health checks
 - **Build Commands**: Traditional `darwin-rebuild` commands remain unchanged
 

@@ -714,7 +714,7 @@ sudo determinate-nixd auth reset      # Reset authentication
 # Configuration and troubleshooting
 cat /etc/nix/nix.conf                # View managed config (read-only)
 cat /etc/nix/nix.custom.conf         # View custom config (if exists)
-cat hosts/shared/determinate.nix     # View dotfiles Determinate config
+cat hosts/shared/determinate-darwin.nix  # View dotfiles Determinate config (macOS); NixOS hosts: hosts/shared/nix-settings-nixos.nix
 
 # Support and diagnostics
 determinate-nixd help                 # Show available commands

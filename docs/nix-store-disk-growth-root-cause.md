@@ -53,7 +53,7 @@ compose:
    paths; it never prunes generations, so on this host it had almost nothing
    it was permitted to delete.
 
-`auto-optimise-store = true` (set in `hosts/shared/determinate.nix`) is a real
+`auto-optimise-store = true` (set in `hosts/shared/determinate-darwin.nix`) is a real
 saving but a misleading one: hardlink deduplication shrinks the *marginal*
 cost of each new generation, which lengthens the time before the growth
 becomes visible without changing its direction. It also makes a separate
@@ -186,7 +186,7 @@ Retention is **45 days, minimum 5 generations**, applied uniformly:
 | `zoidberg` (darwin) | `hosts/shared/nix-gc-darwin.nix` — weekly `launchd` daemon running `nh clean all --keep 5 --keep-since 45d --optimise` |
 | `farnsworth` (NixOS) | `nix.gc` weekly, `--delete-older-than 45d` |
 | `bender` (NixOS-WSL) | `nix.gc` weekly, `--delete-older-than 45d` |
-| all hosts | `environment.etc."determinate/config.json"` declares `garbageCollector.strategy = "automatic"` as the low-disk safety net |
+| `zoidberg` (darwin) | `hosts/shared/determinate-darwin.nix` declares `garbageCollector.strategy = "automatic"` as the low-disk safety net between runs; the NixOS hosts have no such collector and rely on `nix.gc` |
 | `zoidberg` uv cache | `home/features/cache-hygiene.nix` — weekly agent, `uv cache prune --force` (Sat 04:15) |
 | `zoidberg` codebase-memory | same module — weekly agent evicting graphs whose worktree is gone, 60d fallback for unmarked entries (Sat 04:45) |
 | `zoidberg` codex sessions | same module — weekly agent, 180d retention on `sessions/` and `archived_sessions/` (Sat 05:15) |
