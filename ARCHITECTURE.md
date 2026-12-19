@@ -19,6 +19,10 @@ nix-dotfiles/
 │   ├── update-system.sh           # System update automation
 │   └── hot-benchmark.sh           # AI model benchmarking
 │
+├── tests/                         # Unit tests for the pure helper libraries (nix-unit)
+│   ├── ai-agents-lib.nix          # hosts/shared/ai-agents-lib.nix contracts
+│   └── headroom-lib.nix           # hosts/shared/headroom-lib.nix contracts
+│
 ├── hosts/                         # System configurations per machine
 │   ├── zoidberg/                  # macOS system (nix-darwin)
 │   │   └── ...
@@ -301,6 +305,8 @@ nix build .#darwinConfigurations.zoidberg.system --dry-run  # macOS
 # Check daemon
 sudo determinate-nixd status
 ```
+
+`nix flake check` also builds the nix-unit tests under `tests/` (`checks.<system>`).
 
 ## Platform Support
 

@@ -96,8 +96,8 @@ Each rule below names where it is checked. Five enforcement levels exist here:
 |---|---|---|
 | **eval** | `assertion` in a Nix module | Any `nix eval` of a host; cannot be bypassed |
 | **hook** | `.githooks/pre-commit` | Every commit; bypassable with `--no-verify` |
-| **script** | `scripts/check-config.sh`, `check-skills.sh`, `check-skill-pins.sh` | Manually, and from `scripts/update-system.sh` |
-| **tool** | `nixpkgs-fmt`, `shellcheck` | Not currently gated -- see `docs/coding-standards-decisions.md` |
+| **script** | `scripts/check-config.sh` (runs `nix flake check`, which builds the nix-unit `checks`), `check-skills.sh`, `check-skill-pins.sh` | Manually, and from `scripts/update-system.sh` |
+| **tool** | `nixfmt`, `shellcheck` | Not currently gated -- see `docs/coding-standards-decisions.md`; `nixpkgs-fmt` is archived upstream |
 | **review** | Human or agent reading the diff | Every change |
 
 There is no CI. The `$CI` bypass guards inside the check scripts cannot fire today. A rule whose
@@ -447,7 +447,7 @@ worse than a missing one, because it is relied on.
 
 ### 8.12 Nix style (NIX)
 
-All *Advisory* unless noted; all currently **review**-enforced, with `nixpkgs-fmt` adoption
+All *Advisory* unless noted; all currently **review**-enforced, with `nixfmt` adoption
 pending in `docs/coding-standards-decisions.md`.
 
 - **NIX-1** Two-space indent, spaces only.

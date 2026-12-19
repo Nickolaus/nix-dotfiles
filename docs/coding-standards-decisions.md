@@ -4,22 +4,24 @@ Companion to `CODING_STANDARDS.md`. Nothing here is binding and nothing here is 
 finding. The standard itself stays free of counts and tool inventories so it does not go stale;
 this file is where the point-in-time measurements live.
 
-Measurements taken 2026-11-10. Re-measure before acting on any of them.
+Measurements taken 2026-11-10 and 2026-12-19. Re-measure before acting on any of them.
 
 ## Open proposals
 
-### 1. `nixpkgs-fmt --check` gate in `.githooks/pre-commit`
+### 1. `nixfmt --check` gate in `.githooks/pre-commit`
 
-`nixpkgs-fmt` is already in the user profile and gated nowhere. 18 of 80 `.nix` files do not
-conform, so adopting the gate needs one reformat commit first.
+`nixpkgs-fmt` is archived upstream and replaced by `nixfmt`, the RFC 166 formatter
+(`nixfmt --check`; 1.5.0 in nixpkgs). Do not gate on the archived tool. The gate still needs
+one reformat commit first; re-measure the non-conforming file count with `nixfmt --check`,
+because it differs from the 18 of 80 files measured for `nixpkgs-fmt` on 2026-11-10.
 
-Known cost: the reformat collapses the aligned trailing comments in `home/features/packages.nix`
-and de-indents the multi-line function arguments in `home/features/ssh/keys.nix` in a way that
-reads worse.
+Known cost: the reformat is one large diff, and formatter behaviour differs from `nixpkgs-fmt`.
+Re-check the aligned trailing comments in `home/features/packages.nix` and the multi-line
+function arguments in `home/features/ssh/keys.nix` before committing it.
 
-A review of all 18 files confirmed `nixpkgs-fmt` does not alter the contents of any `''…''`
-string, so embedded shell and Python are safe. That finding is specific to those files as they
-stand, not a general guarantee.
+The 2026-11-10 review of the 18 `nixpkgs-fmt`-nonconforming files found no changes inside
+`''…''` strings. That finding is specific to that formatter and those files; repeat it for
+`nixfmt` before the reformat.
 
 Open question: whether the files inherited from the upstream fork are grandfathered until next
 touched. They account for most of the 18.
@@ -44,14 +46,38 @@ when a file is next edited, never as a sweep.
 
 Followed by about 20 files, with about 27 using inline `lib.` only. Same converge-on-edit rule.
 
+## Adopted 2026-12-19
+
+- **libnixf semantic check (`nixf-diagnose`) in `.githooks/pre-commit`.** Same engine as the
+  installed `nixd` language server. `nixf-tidy` itself is not packaged in nixpkgs 26.11pre, so
+  the packaged wrapper `nixf-diagnose` 0.1.4 is used. Repo-wide it reports 52 diagnostics and
+  0 errors: 47 are the module-header argument convention, which the hook filters; the other 5
+  (two unused `let` bindings, two empty `with pkgs; [ ... ]` lists, one redundant `builtins.`
+  prefix) were fixed the same day. The hook runs on staged `.nix` files, keeps variable lookup
+  on, filters `sema-unused-def-lambda-noarg-formal`, and fails on anything else. Cost is about
+  one second per commit.
+- **`nix-unit` 2.35.1 tests for the pure helper libraries (`tests/ai-agents-lib.nix`,
+  `tests/headroom-lib.nix`).** Wired as a `checks` output, so `nix flake check` builds them and
+  `scripts/check-config.sh` enforces them without a hook change. The tests encode the mirrors
+  and contracts the comments already document: client enum/label/instruction-file consistency,
+  skill-path de-duplication, `effectiveServerFor` merge semantics, the `uvx` argument order,
+  and the Headroom launcher pin/tuning environment. Module wiring and system configuration stay
+  eval-tier; the behavioural jq merge scripts need execution, not evaluation, and are not
+  covered here.
+
 ## Rejected, with the reason
 
-- **`nixfmt-rfc-style` or `alejandra`.** Would rewrite all 80 files for no correctness gain. The
-  de facto style is already `nixpkgs-fmt`-shaped, and a full rewrite makes every future
-  `git blame` and the next upstream-fork merge noise.
-- **`statix` and `deadnix`.** The patterns they target are already absent by hand: no
-  `with lib;`, no legacy `stdenv.isDarwin`, no unused top-level bindings found. Revisit only if
-  a defect class appears that eval-time assertions cannot catch.
+- **`nixfmt` (formerly packaged as `nixfmt-rfc-style`) or `alejandra`, as a sweep without the
+  gate in proposal 1.** Would rewrite all 80 files for no correctness gain. The de facto style
+  is already `nixpkgs-fmt`-shaped, and a full rewrite makes every future `git blame` and the
+  next upstream-fork merge noise.
+- **`statix` and `deadnix`.** Re-measured 2026-12-19. statix 0.6.0 reports 83 findings: 32
+  `manual_inherit_from` (contradicts the inline `lib.` style used below three uses), 28
+  `repeated_keys` (fires on legal nested attrpaths such as `programs.git.signing.*`), and 23
+  style suggestions. deadnix 1.3.2 reports 52 findings, 50 of which are the module-header
+  argument convention; with `-l -L` it reports only the two unused `let` bindings fixed on
+  2026-12-19. Neither found a defect class eval-time assertions cannot catch. Revisit only if
+  that changes.
 - **GitHub Actions CI.** The expensive checks need a Darwin runner for the primary host, a Linux
   runner for the others, Determinate Nix, and a `uv`-installed SkillSpector. Substantial setup
   to duplicate what `scripts/update-system.sh` already runs locally. Related: the `$CI` bypass
