@@ -198,7 +198,7 @@ projects go quiet. Those roots are otherwise permanent: `devenv` recreates
 them on every shell entry and never expires them, and because the project
 directories still exist none of them show up as dangling.
 
-`scripts/update-system.sh` enforces a `MIN_FREE_GIB` floor (default 50) before
+`scripts/update-system.sh` enforces a `MIN_FREE_GIB` floor (default 20) before
 `apply_changes`, and offers cleanup first when the floor is not met. The floor
 is deliberately far above `determinate-nixd`'s band, because that band is
 expressed as a percentage and a system closure is not.

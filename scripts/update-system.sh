@@ -101,6 +101,7 @@ confirm() {
 ensure_skillspector() {
     if ! command -v uv > /dev/null 2>&1; then
         log_error "uv is required to install SkillSpector"
+        log_info "Install uv, or bypass the gate for this one update with: $0 --skip-skill-scan"
         exit 1
     fi
 
@@ -150,6 +151,14 @@ detect_platform() {
         log_error "Unsupported platform: $OSTYPE"
         exit 1
     fi
+}
+
+# nixos-rebuild keys off the same marker: /etc/NIXOS exists on NixOS proper,
+# NixOS-WSL included, and nowhere else. A plain distro under WSL2 has no
+# system profile to switch; its configuration is the standalone Home Manager
+# output in flake.nix, which this script does not apply.
+is_nixos() {
+    [[ -e /etc/NIXOS ]]
 }
 
 # Check if we're in the dotfiles directory
@@ -307,6 +316,8 @@ update_configuration() {
     local nix_config="${NIX_CONFIG:-}" github_token
     if github_token=$(gh auth token 2> /dev/null) && [[ -n "$github_token" ]]; then
         nix_config+=$'\n'"access-tokens = github.com=$github_token"
+    else
+        log_info "gh is not logged in; GitHub lookups use the unauthenticated 60/hour budget"
     fi
     if NIX_CONFIG="$nix_config" nix flake update; then
         log_success "Flake inputs updated successfully"
@@ -616,6 +627,13 @@ update_homebrew() {
     local platform=$1
 
     if [[ "$platform" != "darwin" ]]; then
+        # Keep the step visible so the numbering matches the documented
+        # workflow on every host, and say why nothing ran.
+        log_step "Step 4: Converging Homebrew declarations"
+        log_info "Homebrew is macOS-only; nothing to converge on $platform"
+        if [[ "$UPGRADE_BREW" == true || "$PRUNE_BREW" == true ]]; then
+            log_warning "--upgrade-brew and --prune-brew have no effect on $platform"
+        fi
         return 0
     fi
 
@@ -1104,6 +1122,14 @@ main() {
     platform=$(detect_platform)
     log_info "Detected platform: $platform"
 
+    # Fail here, before the flake update mutates anything, rather than in
+    # apply_changes after every other step has run.
+    if [[ "$platform" == "linux" ]] && ! is_nixos; then
+        log_error "This is not a NixOS system (/etc/NIXOS is absent); the update workflow switches NixOS and darwin hosts only"
+        log_info "For the standalone Home Manager configuration on a plain distro, run: nix run home-manager -- switch --flake $REPO_ROOT#$USER"
+        exit 1
+    fi
+
     # Ask for confirmation
     if ! confirm "Do you want to proceed with the system update?"; then
         log_info "Update cancelled by user"
@@ -1168,10 +1194,10 @@ usage() {
     echo
     echo "Environment:"
     echo "  NIX_DARWIN_HOST  Darwin host (default: zoidberg)"
-    echo "  NIXOS_HOST       NixOS host (default: architecture-based farnsworth host)"
+    echo "  NIXOS_HOST       NixOS host (default: bender under WSL, farnsworth otherwise, chosen by architecture)"
     echo "  GC_RETENTION     Generation retention for cleanup (default: 45d)"
     echo "  GC_KEEP_MIN      Generations always kept regardless of age (default: 5)"
-    echo "  MIN_FREE_GIB     Free-space floor enforced before a rebuild (default: 50)"
+    echo "  MIN_FREE_GIB     Free-space floor enforced before a rebuild (default: 20)"
     echo
     echo "This script performs a comprehensive system update:"
     echo "0. Verify Nix store headroom, pruning generations first if space is short"
@@ -1190,27 +1216,46 @@ usage() {
 }
 
 dry_run() {
-    echo "DRY RUN: Would perform the following steps:"
+    local platform
+    platform=$(detect_platform)
+    echo "DRY RUN: Would perform the following steps on this $platform host:"
     if [[ "$CLEANUP_ONLY" == true ]]; then
         echo "Cleanup: Remove generations older than $GC_RETENTION (keeping at least $GC_KEEP_MIN), run Nix store GC, and prune caches"
         return 0
     fi
     echo "0. Verify Nix store headroom; prune generations before building if below ${MIN_FREE_GIB} GiB"
-    echo "1. Check Determinate Systems daemon status and evaluate declared host configurations"
-    echo "2. Upgrade Determinate Nix to latest version"
+    if command -v determinate-nixd > /dev/null 2>&1; then
+        echo "1. Check Determinate Systems daemon status and evaluate declared host configurations"
+        echo "2. Upgrade Determinate Nix to latest version"
+    else
+        echo "1. Evaluate declared host configurations (Determinate Systems daemon not installed)"
+        echo "2. Determinate Nix upgrade skipped (determinate-nixd not installed)"
+    fi
     echo "3. Update flake inputs and MCP runtime pins, then re-evaluate declared host configurations"
-    echo "4. Run Homebrew metadata update and brew bundle --no-upgrade for declared packages on macOS"
-    if [[ "$UPGRADE_BREW" == true ]]; then
-        echo "4a. Explicitly upgrade outdated declared Homebrew packages sequentially"
-        if [[ "$UPGRADE_AUTO_UPDATE_CASKS" == true ]]; then
-            echo "4a. Include self-updating casks"
+    if [[ "$platform" == "darwin" ]]; then
+        echo "4. Run Homebrew metadata update and brew bundle --no-upgrade for declared packages"
+        if [[ "$UPGRADE_BREW" == true ]]; then
+            echo "4a. Explicitly upgrade outdated declared Homebrew packages sequentially"
+            if [[ "$UPGRADE_AUTO_UPDATE_CASKS" == true ]]; then
+                echo "4a. Include self-updating casks"
+            fi
+        fi
+        if [[ "$PRUNE_BREW" == true ]]; then
+            echo "4b. Preview and optionally prune undeclared Homebrew packages"
+        fi
+        echo "4c. Restore cask app bundles left stranded in the Caskroom by an interrupted install"
+        echo "5. Apply configuration changes (darwin-rebuild switch, host: $DARWIN_HOST)"
+    else
+        echo "4. Homebrew skipped (macOS only)"
+        if [[ "$UPGRADE_BREW" == true || "$PRUNE_BREW" == true ]]; then
+            echo "4. --upgrade-brew and --prune-brew have no effect on $platform"
+        fi
+        if is_nixos; then
+            echo "5. Apply configuration changes (nixos-rebuild switch, host: $(resolve_nixos_host))"
+        else
+            echo "5. Apply configuration changes: refused, this is not a NixOS system (standalone Home Manager host)"
         fi
     fi
-    if [[ "$PRUNE_BREW" == true ]]; then
-        echo "4b. Preview and optionally prune undeclared Homebrew packages"
-    fi
-    echo "4c. Restore cask app bundles left stranded in the Caskroom by an interrupted install"
-    echo "5. Apply configuration changes (darwin-rebuild/nixos-rebuild)"
     echo "6. Verify system health"
 }
 
