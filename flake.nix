@@ -242,5 +242,35 @@
             # x86_64 installer - for Intel/AMD systems
             farnsworth-installer = mkInstaller "x86_64-linux";
           }));
+
+      # Unit tests for the pure helper libraries (hosts/shared/ai-agents-lib.nix,
+      # hosts/shared/headroom-lib.nix). `nix flake check` builds these, and
+      # scripts/check-config.sh already runs it; never in the pre-commit hook.
+      checks = forAllSystems (system:
+        let
+          pkgs = nixpkgs.legacyPackages.${system};
+          # One derivation per library so a failure names the library in
+          # `nix flake check`'s error. The builder depends on the whole flake
+          # source because the tests import ../hosts/shared/* and
+          # headroom-lib.nix imports ./ai-agents-lib.nix; referencing only
+          # ${./tests} would copy that directory alone and break both imports.
+          unitTests = name: file: pkgs.runCommand "${name}-tests" {
+            nativeBuildInputs = [ pkgs.nix-unit ];
+          } ''
+            # Tests that force a store path need a writable eval store; the
+            # sandbox's /nix/store is read-only.
+            export HOME="$TMPDIR"
+            ${pkgs.nix-unit}/bin/nix-unit \
+              --eval-store "local?root=$TMPDIR/eval-store" \
+              -I "nixpkgs=${nixpkgs.outPath}" \
+              "${self.outPath}/${file}" \
+              --arg lib '(import <nixpkgs> { }).lib' \
+              --arg pkgs 'import <nixpkgs> { system = "${system}"; }'
+            touch "$out"
+          '';
+        in {
+          ai-agents-lib = unitTests "ai-agents-lib" "tests/ai-agents-lib.nix";
+          headroom-lib = unitTests "headroom-lib" "tests/headroom-lib.nix";
+        });
     };
 }
