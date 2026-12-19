@@ -2,7 +2,14 @@
 let
   cfg = config.agentInstructions;
 
+  aiAgentsLib = import ../../../hosts/shared/ai-agents-lib.nix { inherit lib pkgs; };
+
   agentsMd = pkgs.writeText "AGENTS.md" cfg.text;
+
+  # The shared file itself lives at ~/.agents/AGENTS.md; each client that has a
+  # Nix-manageable global instructions path links to the same store copy. The list of
+  # those paths and the per-client reasoning live in ai-agents-lib.nix.
+  instructionLinks = builtins.attrValues aiAgentsLib.instructionFiles;
 in
 {
   options.agentInstructions.text = lib.mkOption {
@@ -16,10 +23,11 @@ in
     '';
   };
 
-  config.home.file = lib.mkIf (cfg.text != "") {
-    ".agents/AGENTS.md".source = agentsMd;
-    ".codex/AGENTS.md".source = agentsMd;
-    ".vibe/AGENTS.md".source = agentsMd;
-    ".claude/CLAUDE.md".source = agentsMd;
-  };
+  config.home.file = lib.mkIf (cfg.text != "") (
+    { ".agents/AGENTS.md".source = agentsMd; }
+    // builtins.listToAttrs (map (path: {
+      name = path;
+      value.source = agentsMd;
+    }) instructionLinks)
+  );
 }

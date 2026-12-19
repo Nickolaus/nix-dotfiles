@@ -7,7 +7,7 @@ let
   catalogEnabled = aiCfg != null && aiCfg.enable && aiCfg.catalog.enable;
   cfg = if catalogEnabled then aiCfg.catalog else { skills = { }; roles = { }; plugins = { }; };
 
-  allTargets = [ "codex" "claude" "cursor" "vibe" ];
+  allTargets = aiAgentsLib.clientTargets;
   targetEnabled = target: aiCfg.targets.${target}.enable;
   enabledTargets = if catalogEnabled then builtins.filter targetEnabled allTargets else [ ];
 
@@ -45,9 +45,10 @@ let
 
   # Defense in depth, independent of allManagedSkillDirs: cleanup ever only
   # rm -rf's a path read back from our own state file, and even then only if
-  # it falls under one of these roots. Mirrors skillTargetDir in
-  # ai-agents-lib.nix -- keep in sync if that ever changes.
-  allowedSkillRootPrefixes = [ ".agents/skills/" ".claude/skills/" ".cursor/skills/" ];
+  # it falls under one of these roots. Derived from skillTargetDir in
+  # ai-agents-lib.nix, so a client added there widens the allowed namespace with it.
+  allowedSkillRootPrefixes =
+    lib.unique (map (target: "${aiAgentsLib.skillTargetDir target}/") aiAgentsLib.clientTargets);
   # Deliberately unquoted/unescaped in the generated case pattern below --
   # these are static Nix string literals (safe glob characters only, no
   # shell metacharacters beyond the trailing `*` we want to keep as a

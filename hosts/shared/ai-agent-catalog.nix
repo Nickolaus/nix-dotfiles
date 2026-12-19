@@ -1,9 +1,16 @@
-{ config, flake, lib, ... }:
+{ config, flake, lib, pkgs, ... }:
 
 let
   inherit (lib) mkEnableOption mkIf mkOption types;
 
-  clientType = types.enum [ "codex" "claude" "cursor" "vibe" ];
+  aiAgentsLib = import ./ai-agents-lib.nix { inherit lib pkgs; };
+
+  # Every skill below that names its clients uses this list (full fan-out), or the
+  # Cursor-less subset where the integration is deliberately different -- never a
+  # hand-maintained per-skill copy of the client names.
+  clientType = types.enum aiAgentsLib.clientTargets;
+  allTargets = aiAgentsLib.clientTargets;
+  targetsWithoutCursor = lib.remove "cursor" allTargets;
   trustType = types.enum [
     "local-authored"
     "pinned-flake"
@@ -31,7 +38,7 @@ let
       inherit name;
       value = {
         source = nickolausSkillsSrc + "/skills/${name}";
-        targets = [ "codex" "claude" "cursor" "vibe" ];
+        targets = allTargets;
         trust = "pinned-flake";
         owner = "github:Nickolaus/skills";
         implicit = skillIsImplicit (builtins.readFile (nickolausSkillsSrc + "/skills/${name}/SKILL.md"));
@@ -47,7 +54,7 @@ let
       # These upstream skills are prose workflows, not bundled tool
       # integrations. Keep them available everywhere; each client adapts
       # tool/subagent mentions to its own supported capabilities.
-      targets = [ "codex" "claude" "cursor" "vibe" ];
+      targets = allTargets;
       trust = "pinned-flake";
       owner = "github:mattpocock/skills";
       inherit implicit;
@@ -196,7 +203,7 @@ let
 
       targets = mkOption {
         type = types.listOf clientType;
-        default = [ "codex" "claude" "cursor" "vibe" ];
+        default = allTargets;
         description = "Agent clients that should receive this catalog skill.";
       };
 
@@ -408,7 +415,7 @@ in
                 # Default caveman behavior comes from the managed global
                 # instructions file plus the Claude hooks in caveman.nix; the
                 # marketplace plugin is removed there, so skills ship from here.
-                targets = [ "codex" "claude" "cursor" "vibe" ];
+                targets = allTargets;
                 trust = "pinned-flake";
                 owner = "caveman";
                 implicit = skillIsImplicit (builtins.readFile (cavemanSrc + "/skills/${skill}/SKILL.md"));
@@ -435,7 +442,7 @@ in
             # browserQaLabSkill's own SKILL.md, the only agent-facing content
             # here, scans clean on its own.
             scanExtraFiles = false;
-            targets = [ "codex" "claude" "cursor" "vibe" ];
+            targets = allTargets;
             trust = "pinned-flake";
             owner = "github:garrytan/gstack via nix-dotfiles policy";
             implicit = true;
@@ -445,7 +452,7 @@ in
             text = graphifyAutoSkill;
             # Cursor Graphify integration is rule-file based and managed by
             # graphify.nix/project onboarding, not this user skill catalog.
-            targets = [ "codex" "claude" "vibe" ];
+            targets = targetsWithoutCursor;
             trust = "local-authored";
             owner = "graphify";
             implicit = true;
@@ -464,7 +471,7 @@ in
           graphify = {
             # Runtime-owned entry mirrors Graphify's supported global skill
             # install surfaces; Cursor uses project-local rule files instead.
-            targets = [ "codex" "claude" "vibe" ];
+            targets = targetsWithoutCursor;
             trust = "external-experimental";
             owner = "graphify";
             implicit = false;
@@ -472,7 +479,7 @@ in
           };
 
           chonkie = {
-            targets = [ "codex" "claude" "cursor" "vibe" ];
+            targets = allTargets;
             trust = "external-experimental";
             owner = "github:chonkie-inc/skills";
             implicit = false;
@@ -488,7 +495,7 @@ in
             # change rendering. The always-on behavior comes from
             # home/features/ai/adhd.nix injecting the same SKILL.md verbatim
             # into CLAUDE.md/AGENTS.md, not from this flag.
-            targets = [ "codex" "claude" "cursor" "vibe" ];
+            targets = allTargets;
             trust = "pinned-flake";
             owner = "github:ayghri/i-have-adhd";
             implicit = false;
@@ -501,7 +508,7 @@ in
             # Mermaid. Diagrams that live in Markdown stay inline Mermaid.
             # Branding persists in ~/.diagram-design/profiles plus a project
             # .diagram-design marker, since the store copy is read-only.
-            targets = [ "codex" "claude" "cursor" "vibe" ];
+            targets = allTargets;
             trust = "pinned-flake";
             owner = "github:cathrynlavery/diagram-design";
             implicit = skillIsImplicit (builtins.readFile (diagramDesignSrc + "/skills/diagram-design/SKILL.md"));

@@ -3,6 +3,34 @@ let
   inherit (lib) concatMap concatStringsSep escapeShellArg optionalString;
 in
 rec {
+  # Every agent client configuration is rendered for, in a stable display order.
+  # This is the single source of truth for the client enum (hosts/shared/ai-agents.nix
+  # `clientType`, `targets` defaults and `targetOverrides` keys), the skill fan-out
+  # (`renderedSkillPathsFor`, hosts/shared/ai-agent-catalog.nix and
+  # home/features/ai/agent-catalog.nix) and the instruction links below -- adding a client
+  # is one entry here plus its renderer, never an edit to each consumer's copy of the list.
+  clientTargets = [ "codex" "claude" "cursor" "vibe" ];
+
+  # Human-readable names, for option descriptions.
+  clientLabels = {
+    codex = "Codex";
+    claude = "Claude Code";
+    cursor = "Cursor";
+    vibe = "Vibe";
+  };
+
+  # Per-client user-level instruction files that link to the one shared
+  # ~/.agents/AGENTS.md (home/features/ai/agent-instructions.nix), keyed by client.
+  # Cursor is absent on purpose: its User Rules are GUI-only and never reach disk
+  # (cursor.com/help/customization/rules). Each of the others reads exactly this path as
+  # its global context file: Codex `~/.codex/AGENTS.md`, Vibe `~/.vibe/AGENTS.md`. Claude
+  # Code reads AGENTS.md only at project level, so its link is `~/.claude/CLAUDE.md`.
+  instructionFiles = {
+    codex = ".codex/AGENTS.md";
+    claude = ".claude/CLAUDE.md";
+    vibe = ".vibe/AGENTS.md";
+  };
+
   # Package-manager launched MCP/runtime packages must be pinned in one place,
   # not left to `@latest` or floating `uvx` resolution. These are runtime
   # package versions, not Nix package versions: bump them intentionally after
@@ -223,6 +251,9 @@ rec {
         ++ args;
     };
 
+  # Per-client user-level skill directory. `codex` and `vibe` both follow the Agent
+  # Skills spec and read `~/.agents/skills/` directly, so they share one rendered copy
+  # instead of a per-client duplicate.
   skillTargetDir = target: {
     codex = ".agents/skills";
     claude = ".claude/skills";
@@ -236,6 +267,6 @@ rec {
     lib.unique (map (target: skillTargetPath target name) (
       builtins.filter
         (target: builtins.elem target enabledTargets && builtins.elem target skill.targets)
-        [ "codex" "claude" "cursor" "vibe" ]
+        clientTargets
     ));
 }

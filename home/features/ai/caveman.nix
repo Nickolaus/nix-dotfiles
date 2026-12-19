@@ -9,7 +9,7 @@ let
   catalogEnabled = aiCfg != null && aiCfg.enable && aiCfg.catalog.enable;
   enabledTargets =
     if catalogEnabled then
-      builtins.filter (target: aiCfg.targets.${target}.enable) [ "codex" "claude" "cursor" "vibe" ]
+      builtins.filter (target: aiCfg.targets.${target}.enable) aiAgentsLib.clientTargets
     else
       [ ];
   cavemanCatalogSkills =
@@ -240,7 +240,7 @@ in
       echo "Full-intensity caveman style is ON BY DEFAULT for Codex, Vibe, and Claude Code --"
       echo "each reads it from its own global instructions file (content is the pinned"
       echo "SKILL.md embedded verbatim, single source of truth, not a hand-copied paraphrase):"
-      for f in "$HOME/.codex/AGENTS.md" "$HOME/.vibe/AGENTS.md" "$HOME/.claude/CLAUDE.md"; do
+      for f in ${lib.concatMapStringsSep " " (p: "\"$HOME/${p}\"") (builtins.attrValues aiAgentsLib.instructionFiles)}; do
         if [ -f "$f" ]; then
           echo "  ok      $f"
         else

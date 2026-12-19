@@ -32,7 +32,7 @@ in
       done
 
       echo
-      echo "Not natively registered for Codex/Claude/Cursor/Vibe by default (aiAgents.mcpServers.serena.targets"
+      echo "Not natively registered for any client by default (aiAgents.mcpServers.serena.targets"
       echo "= [ ], heaviest tool surface + slowest startup of any declared server) -- reachable via the"
       echo "nix-dotfiles MCP profile (or any other profile that opts in): mcp-profile-status, mcp-profile-nix-dotfiles"
       echo

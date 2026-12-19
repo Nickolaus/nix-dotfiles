@@ -9,15 +9,18 @@ let
 
   aiAgentsLib = import ./ai-agents-lib.nix { inherit lib pkgs; };
 
-  clientType = types.enum [ "codex" "claude" "cursor" "vibe" ];
+  # The client list itself lives in ai-agents-lib.nix (`clientTargets`) so this enum, the
+  # `targets` defaults, the `targetOverrides` keys and every home-manager consumer are
+  # derived from one definition.
+  clientType = types.enum aiAgentsLib.clientTargets;
+
   transportType = types.enum [ "http" "sse" "stdio" ];
 
-  # Servers that stay natively registered for all 4 clients (targets unchanged
-  # below): universal, cheap, no meaningful downside to loading every session.
-  # Everything else is `targets = [ ]` (defined, but not natively pushed to any
-  # client) and reachable only by explicitly opting into one of the
-  # `mcpProfiles` below -- see that option's own comment for why. Every
-  # profile that needs the "generally useful anywhere" baseline extends this
+  # Servers that stay natively registered for every client (targets unchanged below):
+  # universal, cheap, no meaningful downside to loading every session. Everything else is
+  # `targets = [ ]` (defined, but not natively pushed to any client) and reachable only by
+  # explicitly opting into one of the `mcpProfiles` below -- see that option's own comment
+  # for why. Every profile that needs the "generally useful anywhere" baseline extends this
   # list instead of re-declaring it, so the two never drift apart.
   defaultProfileServers = [
     "context7"
@@ -304,37 +307,22 @@ let
 
       targets = mkOption {
         type = types.listOf clientType;
-        default = [ "codex" "claude" "cursor" "vibe" ];
+        default = aiAgentsLib.clientTargets;
         description = "Agent clients that should receive this MCP definition.";
       };
 
       targetOverrides = mkOption {
+        # One override block per client, generated from the client list so a new client
+        # cannot end up with a `targets` entry its renderer cannot customize.
         type = types.submodule ({ ... }: {
-          options = {
-            codex = mkOption {
+          options = builtins.listToAttrs (map (target: {
+            name = target;
+            value = mkOption {
               type = mcpServerTargetOverrideType;
               default = { };
-              description = "Codex-specific MCP server overrides.";
+              description = "${aiAgentsLib.clientLabels.${target}}-specific MCP server overrides.";
             };
-
-            claude = mkOption {
-              type = mcpServerTargetOverrideType;
-              default = { };
-              description = "Claude Code-specific MCP server overrides.";
-            };
-
-            cursor = mkOption {
-              type = mcpServerTargetOverrideType;
-              default = { };
-              description = "Cursor-specific MCP server overrides.";
-            };
-
-            vibe = mkOption {
-              type = mcpServerTargetOverrideType;
-              default = { };
-              description = "Vibe-specific MCP server overrides.";
-            };
-          };
+          }) aiAgentsLib.clientTargets);
         });
         default = { };
         description = "Target-specific MCP server overrides. Scalars and lists replace base values; env and headers merge.";
@@ -524,9 +512,9 @@ in
         # every session. Not natively registered, reachable via
         # aiAgents.mcpProfiles.nix-dotfiles (or any other profile that opts
         # in). Profile rendering uses this base definition as-is (the
-        # targetOverrides below are keyed by codex/claude/cursor/vibe and only
-        # ever apply to those 4 native renderers, never to the profile
-        # gateway) -- i.e. every profile gets the `--context=codex` variant.
+        # targetOverrides below are keyed by client and only ever apply to the
+        # native per-client renderers, never to the profile gateway) -- i.e.
+        # every profile gets the `--context=codex` variant.
         serena = {
           type = "stdio";
           command = "serena";
@@ -621,7 +609,7 @@ in
         same per-invocation isolation they already have today (see the MCP
         gateway sharing discussion this option's design is based on).
         Independent of each server's `targets`/`enabled` fields: those
-        govern direct native registration into the 4 clients above. Profiles
+        govern direct native registration into the clients above. Profiles
         are a separate, explicit opt-in for servers that are safe to aggregate
         through `mcp-profile-*`; repo-scoped-only servers such as
         `codebase-memory` stay out of both native registration and profiles

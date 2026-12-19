@@ -5,7 +5,7 @@ let
   catalogEnabled = aiCfg != null && aiCfg.enable && aiCfg.catalog.enable;
   enabledTargets =
     if catalogEnabled then
-      builtins.filter (target: aiCfg.targets.${target}.enable) [ "codex" "claude" "cursor" "vibe" ]
+      builtins.filter (target: aiCfg.targets.${target}.enable) aiAgentsLib.clientTargets
     else
       [ ];
   graphifyAutoStatus =

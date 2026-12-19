@@ -143,7 +143,8 @@ in
       echo
       echo "Registered instances: ${builtins.concatStringsSep " " proxyNames} (aiAgents.headroom.proxies)"
       echo
-      echo "Always-on MCP tools (headroom_compress/retrieve/stats): registered for Codex, Claude Code, Cursor, and Vibe via aiAgents."
+      echo "Always-on MCP tools (headroom_compress/retrieve/stats): registered for every"
+      echo "aiAgents target via aiAgents.mcpServers.headroom (see agent-catalog-status)."
       echo
       echo "Default routing is ON (opt-out, not opt-in) for Codex and Vibe -- their normal"
       echo "config already points straight at one of the proxies above, no wrapper command"
