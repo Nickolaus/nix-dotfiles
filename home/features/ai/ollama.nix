@@ -1,8 +1,19 @@
-{ config, pkgs, lib, ... }:
+{ config, pkgs, lib, osConfig ? { }, ... }:
 let
   runOnChange = import ../../lib/run-on-change.nix { inherit lib; };
   inherit (lib) mkIf mkMerge mkOption types;
   cfg = config.localAi;
+
+  aiAgentsLib = import ../../../hosts/shared/ai-agents-lib.nix { inherit lib pkgs; };
+  # Agents whose CLI llm-doctor looks for: the enabled clients where the host declares
+  # aiAgents, or every client under standalone Home Manager, which has no system
+  # configuration to declare them (ARCH-1: osConfig may be absent).
+  aiCfg = if osConfig ? aiAgents then osConfig.aiAgents else null;
+  doctorClients =
+    if aiCfg != null && aiCfg.enable then
+      builtins.filter (target: aiCfg.targets.${target}.enable) aiAgentsLib.clientTargets
+    else
+      aiAgentsLib.clientTargets;
 
   defaultHostPort = "${cfg.runtime.host}:${toString cfg.runtime.port}";
   defaultEndpoint = "http://${defaultHostPort}";
@@ -537,11 +548,17 @@ in
 
           echo ""
           echo "CLI presence"
-          for tool in codex claude; do
+          # One "label:command" pair per agent client, generated from the shared client
+          # list so a client added there is checked here without editing this script.
+          for entry in ${lib.concatMapStringsSep " "
+            (target: lib.escapeShellArg "${aiAgentsLib.clientLabels.${target}}:${aiAgentsLib.clientCommands.${target}}")
+            doctorClients}; do
+            label="''${entry%%:*}"
+            tool="''${entry##*:}"
             if command -v "$tool" >/dev/null 2>&1; then
-              echo "  $tool: present"
+              echo "  $label ($tool): present"
             else
-              echo "  $tool: missing"
+              echo "  $label ($tool): missing"
               warnings=$((warnings + 1))
             fi
           done

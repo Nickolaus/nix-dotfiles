@@ -270,7 +270,7 @@ Your opencommit system is pre-optimized with:
 # Health and status
 llm-status           # Check backend health and residency
 llm-models           # Show declarative local profiles and install state
-llm-doctor           # Check endpoint, installs, cloud-disable state, codex/claude presence
+llm-doctor           # Check endpoint, installs, cloud-disable state, agent CLI presence
 llm-logs             # Tail the Ollama server log
 
 # Model management

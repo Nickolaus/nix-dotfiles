@@ -750,7 +750,16 @@ in
 
   config = {
     assertions =
-      lib.mapAttrsToList
+      # A client without a command would make llm-doctor skip it silently (the loop is
+      # generated from clientCommands), and a command for a client that does not exist
+      # would be checked for nobody.
+      [{
+        assertion =
+          builtins.all (target: aiAgentsLib.clientCommands ? ${target}) aiAgentsLib.clientTargets
+          && builtins.length (builtins.attrNames aiAgentsLib.clientCommands) == builtins.length aiAgentsLib.clientTargets;
+        message = "hosts/shared/ai-agents-lib.nix clientCommands must have exactly one command for every entry in clientTargets.";
+      }]
+      ++ lib.mapAttrsToList
         (name: server: {
           assertion =
             if server.type == "stdio" then

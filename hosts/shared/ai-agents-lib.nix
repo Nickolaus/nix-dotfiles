@@ -21,6 +21,19 @@ rec {
     pi = "Pi";
   };
 
+  # The command each client is run by, for presence checks such as llm-doctor
+  # (home/features/ai/ollama.nix). Cursor's CLI is installed as `agent`
+  # (home/features/ai/cursor-agent.nix). hosts/shared/ai-agents.nix asserts that every
+  # client has exactly one entry here.
+  clientCommands = {
+    codex = "codex";
+    claude = "claude";
+    cursor = "agent";
+    vibe = "vibe";
+    opencode = "opencode";
+    pi = "pi";
+  };
+
   # Per-client user-level instruction files that link to the one shared
   # ~/.agents/AGENTS.md (home/features/ai/agent-instructions.nix), keyed by client.
   # Cursor is absent on purpose: its User Rules are GUI-only and never reach disk
