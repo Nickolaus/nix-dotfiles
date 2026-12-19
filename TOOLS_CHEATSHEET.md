@@ -326,9 +326,9 @@ llm-smoke commit
   - `type = "http"` uses `url` and optional `headers`
   - `type = "sse"` uses `url` and optional `headers`
   - `type = "stdio"` uses `command`, optional `args`, and optional `env`
-  - `targetOverrides.<codex|claude|cursor|vibe>` customizes one logical server per client
+  - `targetOverrides.<codex|claude|cursor|vibe|opencode|pi>` customizes one logical server per client
   - `targets = [ ]` opts a server out of native per-client registration entirely -- reachable only via an `aiAgents.mcpProfiles` profile (see below)
-- GitHub MCP is HTTP, not stdio. Every client sends the `gh` CLI's own login token via `GITHUB_MCP_TOKEN`, exported from `gh auth token`, so `gh auth login` is the only setup step. Codex and Vibe read it natively (`bearer_token_env_var` / `api_key_env`); Claude Code and Cursor get an `Authorization` header with an env-var placeholder (`${GITHUB_MCP_TOKEN}` / `${env:GITHUB_MCP_TOKEN}`) that each tool expands at startup.
+- GitHub MCP is HTTP, not stdio. Every client sends the `gh` CLI's own login token via `GITHUB_MCP_TOKEN`, exported from `gh auth token`, so `gh auth login` is the only setup step. Codex and Vibe read it natively (`bearer_token_env_var` / `api_key_env`); Claude Code, Cursor, OpenCode and Pi get an `Authorization` header with an env-var placeholder that each tool expands itself (`${GITHUB_MCP_TOKEN}` for Claude Code and Pi, `${env:GITHUB_MCP_TOKEN}` for Cursor, `{env:GITHUB_MCP_TOKEN}` for OpenCode). OpenCode expands it in its v2 background *service* process: after exporting the variable, run `opencode service restart` from that shell (`opencode-status` explains).
 
 #### MCP Profiles (`aiAgents.mcpProfiles`)
 ```bash
@@ -346,7 +346,7 @@ mcp-profile-offboard-codex <profile> [repo-dir]   # Remove repo-local Codex prof
 mcp-profile-offboard-codex-many <profile> <root-dir>   # Remove repo-local Codex profile entries under a directory
 ```
 
-- `context7`, `fetch`, `sequential-thinking`, `time`, `github`, and `headroom` are the universal baseline (`defaultProfileServers` in `hosts/shared/ai-agents.nix`) and stay natively registered for all 4 clients. `codebase-memory` is also natively registered (for Codex/Claude/Vibe, not Cursor) via a wrapper command that resolves a per-repo `CBM_CACHE_DIR` from the git root at spawn time, avoiding global cross-repo graph bleed without any per-repo config.
+- `context7`, `fetch`, `sequential-thinking`, `time`, `github`, and `headroom` are the universal baseline (`defaultProfileServers` in `hosts/shared/ai-agents.nix`) and stay natively registered for every client (`clientTargets` in `hosts/shared/ai-agents-lib.nix`: Codex, Claude Code, Cursor, Vibe, OpenCode, Pi). `codebase-memory` is also natively registered (for all of them except Cursor, which has no project stdio MCP path here) via a wrapper command that resolves a per-repo `CBM_CACHE_DIR` from the git root at spawn time, avoiding global cross-repo graph bleed without any per-repo config.
 - `serena`, `chrome-devtools`, `puppeteer`, `crawl4ai`, `pyghidra-mcp`, `atlassian`, `openaiDeveloperDocs`, and `memory` are `targets = [ ]` -- not natively loaded anywhere -- and reachable only through the profile above that carries them.
 - `pyghidra-mcp` drives a headless Ghidra install (`ghidra.enable`, default on where nixpkgs' `ghidra` is available) over stdio: no listening socket, no Ghidra GUI extension outside Nix. Its ~25 tools cover decompiling, disassembling, xrefs, and callgraphs for compiled binaries; source-level questions stay with `codebase-memory`, Graphify, or Serena. Run `ghidra-status` for the wiring and `ghidra-doctor` to verify PyGhidra can drive the read-only Nix install.
 - `crawl4ai` is profile-only and local tooling is disabled by default. Set `crawl4ai.enable = true`, export `CRAWL4AI_API_TOKEN`, run `crawl4ai-server`, then use `mcp-profile-web-crawl` for crawler-grade site extraction.
@@ -355,19 +355,19 @@ mcp-profile-offboard-codex-many <profile> <root-dir>   # Remove repo-local Codex
 - Opt a repo in with one committed line in its own project-native MCP config, e.g. `.cursor/mcp.json: { "command": "mcp-profile-nix-dotfiles" }` (see this repo's own `.cursor/mcp.json`) -- appropriate when the whole team should get that server.
 - **Onboarding without committing** (someone else's shared repo, or just a personal preference you don't want to impose on collaborators): `mcp-profile-onboard <profile> [repo-dir]` wires the profile into that repo's own project-native MCP config per client, entirely privately:
   - **Claude Code**: uses `claude mcp add`'s default `local` scope -- stored in `~/.claude.json` keyed by that repo's path, zero repo footprint, nothing to hide.
-  - **Cursor / Codex / Vibe** (no native private-project scope): writes the entry into `.cursor/mcp.json` / `.codex/config.toml` / `.vibe/config.toml` only when that file is untracked, then keeps it out of git for *this clone only* via `.git/info/exclude` (a per-clone ignore list living inside `.git/` itself; never touches the shared `.gitignore`; invisible to `git status`/diffs/PRs).
-- **Tracked project config rule**: if `.cursor/mcp.json`, `.codex/config.toml`, or `.vibe/config.toml` is already tracked, onboarding refuses to mutate it privately. Commit MCP changes there only when the team should share them; for personal setup, untrack and ignore the file first. Do not use `--skip-worktree` as a privacy boundary.
+  - **Cursor / Codex / Vibe / OpenCode / Pi** (no native private-project scope): writes the entry into `.cursor/mcp.json` / `.codex/config.toml` / `.vibe/config.toml` / `.opencode/opencode.json` / `.pi/mcp.json` only when that file is untracked, then keeps it out of git for *this clone only* via `.git/info/exclude` (a per-clone ignore list living inside `.git/` itself; never touches the shared `.gitignore`; invisible to `git status`/diffs/PRs). OpenCode needs version 2 or newer (the `mcp.servers` layout); pi loads its project file once the project is trusted (`/trust`).
+- **Tracked project config rule**: if `.cursor/mcp.json`, `.codex/config.toml`, `.vibe/config.toml`, `.opencode/opencode.json`, or `.pi/mcp.json` is already tracked, onboarding refuses to mutate it privately. Commit MCP changes there only when the team should share them; for personal setup, untrack and ignore the file first. Do not use `--skip-worktree` as a privacy boundary.
   - Verified end-to-end: after running it successfully, `git status` in the target repo shows nothing new.
   - Undo: `claude mcp remove <name>`; or remove the line from `.git/info/exclude` and delete the untracked project file.
 - `mcp-profile-onboard` now redirects `claude mcp add` away from stdin and caps it with a 15s timeout, so it no longer steals piped repo lists or hangs indefinitely in batch loops.
 - Use `mcp-profile-onboard-many <profile> <root-dir>` for safe batch mode. It discovers git repos with `find -print0`, calls `mcp-profile-onboard` with stdin detached, and prints a final `repos/ok/failed` summary.
-- Pass `--skip-claude` to either onboarding command when you want repo-local Codex/Cursor/Vibe wiring only and plan to handle Claude's per-repo local scope separately.
+- Pass `--skip-claude` to either onboarding command when you want repo-local Codex/Cursor/Vibe/OpenCode/Pi wiring only and plan to handle Claude's per-repo local scope separately.
 - Use `mcp-profile-offboard-codex` / `mcp-profile-offboard-codex-many` to remove earlier repo-local Codex profile entries when migrating to the stricter policy.
 - Codex offboarding is also conservative: if removing the profile entry would empty a tracked `.codex/config.toml`, the helper restores the committed `HEAD` version instead of deleting or blanking the repo-owned file.
 - Best practice split:
   Codex: only layer private MCP onto repos that already commit `.codex/config.toml`.
   Claude Code: prefer native `local` scope.
-  Cursor / Vibe: repo-local onboarding remains the practical fallback until they gain a private per-project scope.
+  Cursor / Vibe / OpenCode / Pi: repo-local onboarding remains the practical fallback until they gain a private per-project scope.
 
 #### Serena Code Intelligence
 ```bash
@@ -378,8 +378,8 @@ serena-claude          # Launch Claude Code with Serena's prompt override
 ```
 
 - Serena is installed declaratively from the pinned upstream flake input.
-- Not natively registered for Codex/Claude/Cursor/Vibe by default (heaviest tool surface + slowest startup of any declared server) -- reachable via the `nix-dotfiles` MCP profile (or any other profile that opts in). See "MCP Profiles" above.
-- When rendered by a profile, Serena uses its base `aiAgents.mcpServers.serena` definition with client-specific contexts (Vibe inherits the `codex` context, since both are terminal CLIs) -- the `targetOverrides` only apply if native per-client rendering is ever turned back on for this server.
+- Not natively registered for any client by default (heaviest tool surface + slowest startup of any declared server) -- reachable via the `nix-dotfiles` MCP profile (or any other profile that opts in). See "MCP Profiles" above.
+- When rendered by a profile, Serena uses its base `aiAgents.mcpServers.serena` definition with client-specific contexts (Vibe, OpenCode and Pi inherit the `codex` context, since all are terminal CLIs) -- the `targetOverrides` only apply if native per-client rendering is ever turned back on for this server.
 - Nix-language navigation requires the `nixd` binary (`home/features/packages.nix`); without it, Serena falls back to weaker structural-only navigation for Nix files.
 - Managed Serena MCP launches keep the dashboard enabled but pass `--open-web-dashboard False`, so agents do not open browser tabs on startup.
 - Serena is for live symbol-aware code navigation and refactoring. Graphify remains the durable repo graph for architecture, docs/code relationships, and visualizations.
@@ -398,12 +398,12 @@ codebase-memory-mcp config set auto_index false   # opt-out: default is on
 ```
 
 - Installed declaratively from the pinned upstream flake input (`github:DeusData/codebase-memory-mcp`), built from source — no upstream `install.sh`/`curl | bash` involved.
-- The shared `aiAgents` MCP config natively registers it for Codex/Claude/Vibe. `command` points at `codebaseMemoryScopedWrapper` (`hosts/shared/ai-agents.nix`), not the raw binary — no per-repo onboarding or project MCP config needed.
+- The shared `aiAgents` MCP config natively registers it for every client except Cursor. `command` points at `codebaseMemoryScopedWrapper` (`hosts/shared/ai-agents.nix`), not the raw binary — no per-repo onboarding or project MCP config needed.
 - Zero LLM tokens for indexing: pure tree-sitter + Hybrid LSP static analysis in a single C binary. Upstream's default graph cache is `~/.cache/codebase-memory-mcp/`; the wrapper instead resolves `~/.cache/codebase-memory-mcp/repos/<slug>-<hash>/` from `git rev-parse --show-toplevel` at spawn time and refuses to start outside a git repo.
 - The wrapper sets `auto_index=true` on every start. The global upstream cache may be empty or have `auto_index=false`; that does not mean the current repo's MCP is broken — check the resolved per-repo cache instead (`codex-ai-status` / `codebase-memory-status`).
 - `index_repository` requires an **absolute** `repo_path` — a relative path (e.g. `"."`) triggers a documented upstream bug (`store.corrupt`, self-heals by deleting and requiring a re-index).
 - Prefer it for structural questions on indexed repos — call graphs (`trace_path`), regex/label search (`search_graph`), dead code, git-diff blast radius (`detect_changes`), and read-only Cypher queries (`query_graph`) — instead of grepping file-by-file. Indexing quality is language-dependent, not model-dependent (no LLM involved at all): Hybrid LSP semantic resolution only covers Python/TS-JS/PHP/C#/Go/C/C++/Java/Kotlin/Rust — Nix-heavy repos (like this one) fall back to structural/tree-sitter-only edges.
-- `codebase-memory.nix` contributes a short "use the graph, not broad reads" section to the **global**, cross-repo instructions. Every feature module appends its section to `agentInstructions.text` (`home/features/ai/agent-instructions.nix`), which renders one file, `~/.agents/AGENTS.md`; `~/.codex/AGENTS.md`, `~/.vibe/AGENTS.md` and `~/.claude/CLAUDE.md` all link to it.
+- `codebase-memory.nix` contributes a short "use the graph, not broad reads" section to the **global**, cross-repo instructions. Every feature module appends its section to `agentInstructions.text` (`home/features/ai/agent-instructions.nix`), which renders one file, `~/.agents/AGENTS.md`; `~/.codex/AGENTS.md`, `~/.vibe/AGENTS.md`, `~/.config/opencode/AGENTS.md`, `~/.pi/agent/AGENTS.md` and `~/.claude/CLAUDE.md` all link to it.
 - We deliberately did **not** run the upstream `install` command's *other* side effects (Claude Code skills + `PreToolUse` hook, Codex `SessionStart` reminder) since those write into **project-local** files (`.claude/settings.json`, `.codex/config.toml` inside each repo) outside Nix's control — same reasoning as Serena above.
 - The wrapper never writes into any repo file (tracked or untracked), so it works identically whether a repo ships its own `.codex/config.toml` or has none, with no `git rebase`/checkout risk (`docs/codex-mcp-config-rebase-research-2026.md` covers why that matters).
 - Complementary to Graphify, not a replacement: Graphify is the cross-modal (code + docs + papers + media), LLM-driven deep-dive with visual/report artifacts, invoked on demand; `codebase-memory-mcp` is the always-on, free, sub-ms structural backend for routine code navigation.
@@ -469,7 +469,7 @@ Claude Code is not routed through Headroom: forcing `ANTHROPIC_BASE_URL` globall
 
 - Installed via `uvx --from "headroom-ai[...]" headroom ...` (no Nix package exists upstream — it's a fast-moving maturin/Rust+Python build with a large optional-ML dependency surface). `uv`/`uvx` resolves a **prebuilt wheel** on this platform, so no Rust toolchain is pulled in.
 - Two integration layers, both declarative:
-  1. **MCP tools** (`headroom_compress`, `headroom_retrieve`, `headroom_stats`) — registered for Codex, Claude Code, Cursor, and Vibe via `aiAgents.mcpServers.headroom`, same `uvx`-on-demand pattern as `context7`/`fetch`/`time`. The agent calls these explicitly to shrink large tool output before reasoning over it.
+  1. **MCP tools** (`headroom_compress`, `headroom_retrieve`, `headroom_stats`) — registered for every `aiAgents` client (Codex, Claude Code, Cursor, Vibe, OpenCode, Pi) via `aiAgents.mcpServers.headroom`, same `uvx`-on-demand pattern as `context7`/`fetch`/`time`. The agent calls these explicitly to shrink large tool output before reasoning over it.
   2. **A declarative registry of persistent local proxies** (`headroom proxy`, `home/features/ai/headroom.nix`) — launchd agents (macOS only) that start at login and stay up, compressing all traffic routed through them before forwarding to their configured upstream. A single `headroom proxy` instance only forwards OpenAI-shaped traffic to *one* `OPENAI_TARGET_API_URL` (and Anthropic-shaped traffic to *one* upstream), so any two tools needing genuinely different upstreams need their own instance. `headroom.nix` itself has **zero per-tool knowledge** — it's a generic engine that just spins up whatever's declared in `aiAgents.headroom.proxies` (`hosts/shared/ai-agents.nix`), so onboarding a future provider needing its own upstream is exactly one new attrset entry there, never a code change in `headroom.nix`. Today's entries:
      | Entry (`aiAgents.headroom.proxies.<name>`) | launchd label | Port | Upstream | Covers |
      | --- | --- | --- | --- | --- |
@@ -506,6 +506,42 @@ vibe-status         # Managed MCP server list, config path, skills note
 - **Serena context**: no `targetOverrides.vibe` was added for Serena — Vibe inherits the base `--context=codex` args, since both are terminal-style CLI agents with equivalent tool-schema needs.
 - `vibe-status` lists the exact managed server names and the current Headroom routing state, so you can tell a Nix-managed entry apart from anything you've added yourself.
 
+#### OpenCode
+```bash
+opencode                 # Launch in the current project (v2 talks to a per-user background service)
+opencode mcp list        # Configured MCP servers and their connection state for the current directory
+opencode service restart # Restart the service, e.g. after exporting an env var it must resolve
+opencode-status          # System config path, managed server list, referenced env vars
+opencode-breakglass      # Private server that skips ~/.config/opencode/plugins
+```
+
+- Installed from nixpkgs and set up as a full `aiAgents` target (`aiAgents.targets.opencode.enable`, `hosts/shared/opencode.nix` + `home/features/ai/opencode.nix`).
+- **MCP servers**: rendered into OpenCode's *system* config layer — `/etc/opencode/opencode.json` on NixOS, `/Library/Application Support/opencode/opencode.json` on macOS ([opencode.ai/docs/config #locations](https://opencode.ai/docs/config)) — in the v2 `mcp.servers.<name>` layout: `local` servers as an argv array, `remote` servers with `url`/`headers`, `oauth: false` for header-credentialed ones, `timeout.startup` in milliseconds. That layer has the highest precedence, so a user or project config cannot override or disable a managed entry: to stop one, drop `"opencode"` from its `targets` and rebuild. `~/.config/opencode/opencode.json` stays yours (Nix never writes it). Requires OpenCode 2; evaluation stops with a message on an older nixpkgs.
+- **Environment variables**: placeholders are `{env:NAME}` and are resolved by OpenCode's v2 background *service* when it loads the config. After exporting a variable (the login shell exports `GITHUB_MCP_TOKEN` from `gh auth token`), run `opencode service restart` from that shell; `opencode-status` lists every variable the managed file references.
+- **Skills**: OpenCode scans `~/.agents/skills/` itself ([opencode.ai/docs/skills #discovery](https://opencode.ai/docs/skills)), the directory Codex, Vibe and Pi already use, so catalog skills need no extra rendering. It scans `~/.claude/skills/` too; where both hold a skill, the `~/.agents/skills` copy wins. Load one in a prompt with `@skill-id`.
+- **Instructions**: `~/.config/opencode/AGENTS.md` links to the shared `~/.agents/AGENTS.md`, so OpenCode gets every section the other agents get (caveman, commit workflow, rtk, hit-gate, ...).
+- **rtk**: rtk's own OpenCode plugin is linked at `~/.config/opencode/plugins/rtk.ts` and loaded from that directory automatically.
+- **Not routed through Headroom**: no base-URL override for OpenCode's provider set has been validated the way Codex's and Vibe's were, so its traffic goes straight to the provider.
+- `opencode-breakglass` runs a private server (`--standalone`) with `OPENCODE_CONFIG_DIR` pointed at a scratch copy of `~/.config/opencode` that omits `plugins/` (rtk's and any of your own). The system-level MCP config still applies, like `/etc/codex` does for `codex-breakglass`.
+
+#### Pi
+```bash
+pi                       # Launch in the current project (first run: /login to a provider)
+pi mcp list              # Connect to every configured MCP server and print state, tools, errors
+pi-status                # Agent dir, managed server list, skills/instructions/rtk notes
+pi-breakglass            # Start with a scratch agent dir that skips the managed mcp.json and extensions
+```
+
+- Installed from nixpkgs (`pi-coding-agent`, binary `pi`) and set up as a full `aiAgents` target (`aiAgents.targets.pi.enable`, `home/features/ai/pi.nix`).
+- **Agent directory**: `~/.pi/agent` ([docs.pi.dev/latest/configuration](https://docs.pi.dev/latest/configuration)); `PI_CODING_AGENT_DIR` relocates it, which is what `pi-breakglass` uses.
+- **MCP servers**: the `pi` targets of `aiAgents.mcpServers` are merged into `~/.pi/agent/mcp.json`'s `mcpServers` object by a `jq` merge run from `home.activation`. pi writes that file too (`/mcp` saves `enabled`/exposure changes) and `pi mcp add` adds your own servers, so the merge replaces exactly the Nix-managed entries, carries over pi's `enabled`/`exposure`/`toolExposure` on them (disabling one in `/mcp` survives a rebuild), leaves everything else alone, and removes a server that was dropped from `targets` (tracked in `~/.pi/agent/.nix-managed-mcp-servers.json`). `startupTimeoutSec` is not mapped: pi's `timeout` is per request, not a startup budget. Server names are restricted to letters, digits, `_` and `-`, and the SSE transport is rejected; both are eval assertions.
+- **Tool exposure**: pi's default is `codemode`, meaning MCP tools are reached through its `codemode` script tool rather than declared individually; change a server's `exposure` in `/mcp` if you want its tools declared directly.
+- **Skills**: pi reads `~/.agents/skills/` itself (its `docs/skills.md`), so catalog skills need no extra rendering; force one with `/skill:<name>`. Project `.pi/skills/` and `.agents/skills/` load in trusted projects.
+- **Instructions**: `~/.pi/agent/AGENTS.md` links to the shared `~/.agents/AGENTS.md`.
+- **rtk**: rtk's own Pi extension is linked at `~/.pi/agent/extensions/rtk.ts`, a directory pi loads automatically.
+- **Project config**: `.pi/mcp.json` is read only after you trust the project (`/trust`); `mcp-profile-onboard` writes a profile entry there.
+- **Not routed through Headroom**, same reason as OpenCode.
+
 #### Skill Catalog Upkeep
 ```bash
 ./scripts/check-skill-pins.sh   # Compare pinned skill sources (caveman, mattpocock-skills, gstack, i-have-adhd) with upstream; update-system.sh runs it alongside `nix flake update`
@@ -523,7 +559,7 @@ caveman-upstream-dry-run        # Preview Caveman upstream installer actions
 ```
 
 - Caveman skills are installed declaratively from the pinned Nix flake input into `~/.claude/skills/`, `~/.agents/skills/` (Codex, Vibe — both follow the [Agent Skills spec](https://agentskills.io/specification)) and `~/.cursor/skills/` (Cursor's own equally-documented global skills location, [cursor.com/docs/skills](https://cursor.com/docs/skills)) — same source, same list, fanned out to every prefix from `hosts/shared/ai-agent-catalog.nix` rather than hand-duplicated. No manifest/registration step needed for either; Cursor's own built-in skills stay separate under `~/.cursor/skills-cursor/`.
-- **Full-intensity caveman style is on by default** for Codex, Vibe, and Claude Code — the shared global instructions file (`~/.agents/AGENTS.md`, linked as `~/.codex/AGENTS.md`, `~/.vibe/AGENTS.md` and `~/.claude/CLAUDE.md`) gets a short "activate immediately" preamble followed by the pinned `caveman` flake input's own `SKILL.md` embedded **verbatim** (`builtins.readFile`, not a hand-copied paraphrase) — single source of truth, so bumping the flake input is the only thing ever needed to keep the default style current. None of these mutate app-owned settings/MCP state, so — unlike the Claude hook install below — they're safe to enable unconditionally.
+- **Full-intensity caveman style is on by default** for Codex, Vibe, OpenCode, Pi and Claude Code — the shared global instructions file (`~/.agents/AGENTS.md`, linked as `~/.codex/AGENTS.md`, `~/.vibe/AGENTS.md`, `~/.config/opencode/AGENTS.md`, `~/.pi/agent/AGENTS.md` and `~/.claude/CLAUDE.md`) gets a short "activate immediately" preamble followed by the pinned `caveman` flake input's own `SKILL.md` embedded **verbatim** (`builtins.readFile`, not a hand-copied paraphrase) — single source of truth, so bumping the flake input is the only thing ever needed to keep the default style current. None of these mutate app-owned settings/MCP state, so — unlike the Claude hook install below — they're safe to enable unconditionally.
 - **Cursor is the one exception to "on by default"**: it has no global-rules file Nix can manage — Cursor's own docs/help confirm "User Rules" live only in opaque local settings state (not exported to disk, no `settings.json` key), unlike its file-based Project Rules (`.cursor/rules/*.mdc`) or the skills directory above. So the skill is *available* in Cursor (invoke with `/caveman` or a matching request, exactly like Cursor's own built-in skills) but not forced on-by-default the way it is for the other three. To force it in Cursor too: Cursor Settings ➜ Rules ➜ User Rules, paste a short pointer at the skill (one-time manual step, per-machine, not automatable).
 - Say `stop caveman` / `normal mode` to turn it off for the rest of a session (it resumes as the default next session); switch intensity with `/caveman lite|full|ultra` (Codex/Vibe skill invocation) or plain language.
 - Caveman's upstream `/caveman` convention is not registered as a current Codex CLI slash command by this declarative setup.

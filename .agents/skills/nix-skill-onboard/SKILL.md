@@ -40,21 +40,23 @@ This skill is itself project-local. Keep its source of truth under `.agents/skil
 
 4. Choose explicit targets.
 
-   Use only existing target names: `codex`, `claude`, `cursor`, `vibe`. Prefer consistent full fan-out for target-neutral skills:
+   Use only existing target names -- the closed list is `clientTargets` in `hosts/shared/ai-agents-lib.nix`: `codex`, `claude`, `cursor`, `vibe`, `opencode`, `pi`. In `hosts/shared/ai-agent-catalog.nix`, prefer the derived names over restating the list, so adding a client there needs no edit here. Prefer consistent full fan-out for target-neutral skills:
 
    ```nix
-   targets = [ "codex" "claude" "cursor" "vibe" ];
+   targets = allTargets;
    ```
 
    Narrow the target set only when a skill cannot be followed or safely adapted without agent-specific files, hooks, tools, auth behavior, or runtime semantics. A prose workflow that mentions tools or subagents can still be target-neutral when each client has an equivalent way to execute or degrade the workflow. When narrowing, record the reason near the catalog entry or in the owning feature module so future audits can distinguish intentional exceptions from drift.
 
-   Known target paths:
+   Known target paths (`skillTargetDir` in the same file):
 
-   - Codex and Vibe use `.agents/skills`.
+   - Codex, Vibe, OpenCode and Pi use `.agents/skills` (one shared rendered copy).
    - Claude uses `.claude/skills`.
    - Cursor uses `.cursor/skills`.
 
    Keep target path logic in `hosts/shared/ai-agents-lib.nix`; do not duplicate it in per-skill modules.
+
+   Known target instruction paths (`instructionFiles` in the same file): each of Codex, Vibe, OpenCode and Pi reads a global `AGENTS.md` that links to the shared `~/.agents/AGENTS.md`; Claude reads `~/.claude/CLAUDE.md` (same link); Cursor has no global rules file on disk.
 
 5. Modify the catalog only when appropriate.
 
@@ -63,7 +65,7 @@ This skill is itself project-local. Keep its source of truth under `.agents/skil
    ```nix
    my-skill = {
      source = aiSources.skills.some-source + "/skills/my-skill";
-     targets = [ "codex" "claude" "cursor" "vibe" ];
+     targets = allTargets;
      trust = "pinned-flake";
      owner = "github:owner/repo";
      implicit = true;
@@ -82,7 +84,7 @@ This skill is itself project-local. Keep its source of truth under `.agents/skil
 
        Instructions.
      '';
-     targets = [ "codex" "claude" "cursor" "vibe" ];
+     targets = allTargets;
      trust = "local-authored";
      owner = "nix-dotfiles";
      implicit = true;
@@ -93,7 +95,7 @@ This skill is itself project-local. Keep its source of truth under `.agents/skil
 
    ```nix
    my-runtime-skill = {
-     targets = [ "codex" "claude" "cursor" "vibe" ];
+     targets = allTargets;
      trust = "external-experimental";
      owner = "tool-name";
      implicit = false;

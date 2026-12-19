@@ -23,7 +23,7 @@ Source of truth: `.agents/skills/ai-tool-evaluate`, outside `aiAgents.catalog`. 
    - Catalog skills: `agent-catalog-status`, `agent-catalog-check`, `jq` over `~/.agents/catalog/manifest.json`.
    - Skills outside the catalog: `~/.claude/skills/synced/`, `enabledPlugins` in `~/.claude/settings.json`, vendor built-ins listed in the session.
    - MCP: `aiAgents.mcpServers` and `aiAgents.mcpProfiles` in `hosts/shared/ai-agents.nix`; `mcp-profile-status`.
-   - Always-on rules: `~/.claude/CLAUDE.md`, `~/.codex/AGENTS.md`, `~/.vibe/AGENTS.md`, and the `home/features/ai/*.nix` modules that write them.
+   - Always-on rules: `~/.claude/CLAUDE.md`, `~/.codex/AGENTS.md`, `~/.vibe/AGENTS.md`, `~/.config/opencode/AGENTS.md`, `~/.pi/agent/AGENTS.md` (links to the shared `~/.agents/AGENTS.md`; the list is `instructionFiles` in `hosts/shared/ai-agents-lib.nix`), and the `home/features/ai/*.nix` modules that write them.
    - Hooks: `.hooks` in `~/.claude/settings.json`, `~/.cursor/hooks.json`, Codex requirements hooks.
    - CLI tools: `*-status` commands and `home.packages` in `home/features/ai/*.nix`.
 
@@ -76,7 +76,7 @@ Source of truth: `.agents/skills/ai-tool-evaluate`, outside `aiAgents.catalog`. 
 | Routing collision | Trigger words shared with existing implicit skills. |
 | Enforcement mode | A rule that must hold every turn belongs in a hook or always-on rule; a judgement-call workflow belongs in a skill. |
 | Supply chain | Pinnable ref, maintainer activity, SkillSpector result, trust level, local vs network or provider calls. |
-| Target portability | Works on codex, claude, cursor, vibe, or needs a documented narrowing. A vendor built-in is an incumbent only on its own target. |
+| Target portability | Works on every client in `clientTargets` (`hosts/shared/ai-agents-lib.nix`), or needs a documented narrowing. A vendor built-in is an incumbent only on its own target. |
 | Removal cost | Files, hooks, state, services left behind; whether activation self-cleans. |
 
 ## Verdicts
@@ -84,7 +84,7 @@ Source of truth: `.agents/skills/ai-tool-evaluate`, outside `aiAgents.catalog`. 
 - `adopt`: onboard as trusted (`pinned-flake` or `vendored-reviewed`).
 - `replace <X>`: adopt and retire X; X's module or catalog entry notes the supersession.
 - `coexist <X>`: keep both; the boundary rule names which tool owns which job.
-- `trial`: `external-experimental`, explicit-only, with a named review trigger. The catalog's `implicit = false` is a label; explicit-only takes frontmatter `disable-model-invocation: true` (Claude Code, Cursor, Vibe) plus `agents/openai.yaml` `policy.allow_implicit_invocation: false` (Codex). When upstream lacks either, use a `text` copy carrying both (sidecar via `extraFiles`), or `managed = false`.
+- `trial`: `external-experimental`, explicit-only, with a named review trigger. The catalog's `implicit = false` is a label; explicit-only takes frontmatter `disable-model-invocation: true` (Claude Code, Cursor, Vibe, OpenCode, Pi) plus `agents/openai.yaml` `policy.allow_implicit_invocation: false` (Codex). When upstream lacks either, use a `text` copy carrying both (sidecar via `extraFiles`), or `managed = false`.
 - `reject`: reason recorded per step 6.
 
 A conflict between incumbents takes `replace <X>` or `coexist <X>`.

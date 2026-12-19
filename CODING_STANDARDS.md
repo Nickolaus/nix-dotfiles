@@ -581,7 +581,10 @@ Upstream behavior the rules depend on (DOC-9):
   -- evaluation and lock handling (PLAT-2, EVAL-1).
 - [Claude Code settings](https://code.claude.com/docs/en/settings) and
   [MCP](https://code.claude.com/docs/en/mcp), [Cursor MCP](https://docs.cursor.com/advanced/model-context-protocol),
-  [Codex config](https://github.com/openai/codex/blob/main/docs/config.md) -- the per-client
+  [Codex config](https://github.com/openai/codex/blob/main/docs/config.md),
+  [OpenCode config](https://opencode.ai/docs/config) and
+  [MCP](https://opencode.ai/docs/mcp-servers), [Pi configuration](https://docs.pi.dev/latest/configuration)
+  and [MCP](https://docs.pi.dev/latest/mcp) -- the per-client
   config and state models behind OWN-1 and OWN-2.
 
 Repository documents:
@@ -609,4 +612,5 @@ Repository documents:
   script (§6).
 - **Deviation** -- a recorded, dated, narrowly scoped exception to a Required rule (§7).
 - **Target** -- one of the agent clients configuration is rendered for: `codex`, `claude`,
-  `cursor`, `vibe`.
+  `cursor`, `vibe`, `opencode`, `pi`. The list is `clientTargets` in
+  `hosts/shared/ai-agents-lib.nix`; this glossary restates it for readers only.
