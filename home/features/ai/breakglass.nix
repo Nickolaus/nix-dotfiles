@@ -7,6 +7,7 @@ let
   claudeEnabled = aiEnabled && aiCfg.targets.claude.enable;
   codexEnabled = aiEnabled && aiCfg.targets.codex.enable;
   vibeEnabled = aiEnabled && aiCfg.targets.vibe.enable;
+  opencodeEnabled = aiEnabled && aiCfg.targets.opencode.enable;
 
   # Same fix as rtk.nix/caveman.nix's perUserSystemProfileBin: Home Manager's
   # own activation PATH is a hardcoded minimal set that never includes the
@@ -16,14 +17,15 @@ let
   # thing currently broken.
   perUserSystemProfileBin = "/etc/profiles/per-user/${config.home.username}/bin";
 
-  # Codex and Vibe have no per-source skip flag, so point the client's home
-  # env var at a scratch directory holding a symlink to every entry of the
+  # Codex, Vibe and OpenCode have no per-source skip flag, so point the client's
+  # home env var at a scratch directory holding a symlink to every entry of the
   # real home except the files this repo writes. Symlinks, not a copy:
   # ~/.codex holds many GB of sessions, and whatever the client writes in
   # place or under a linked directory (sessions, history, sqlite stores)
   # lands in the real home. A file the client replaces by rename stays in
-  # the scratch directory and is discarded on exit.
-  mkHomeOverlayBreakglass = { name, clientPath, homeDir, homeEnvVar, managedFiles }:
+  # the scratch directory and is discarded on exit. `extraArgs` are fixed
+  # client flags placed before the user's own arguments.
+  mkHomeOverlayBreakglass = { name, clientPath, homeDir, homeEnvVar, managedFiles, extraArgs ? [ ] }:
     pkgs.writeShellScriptBin name ''
       set -euo pipefail
       shopt -s nullglob dotglob
@@ -35,7 +37,7 @@ let
         esac
         ln -s "$entry" "$tmp/"
       done
-      ${homeEnvVar}="$tmp" ${lib.escapeShellArg clientPath} "$@"
+      ${homeEnvVar}="$tmp" ${lib.escapeShellArg clientPath} ${lib.escapeShellArgs extraArgs} "$@"
     '';
 in
 {
@@ -78,6 +80,25 @@ in
         homeDir = "${config.home.homeDirectory}/.vibe";
         homeEnvVar = "VIBE_HOME";
         managedFiles = [ "config.toml" ".nix-managed-mcp-servers.json" "hooks.toml" ];
+      })
+    ]
+    # OpenCode's shared MCP servers are system-level (/etc/opencode, hosts/shared/
+    # opencode.nix) and always apply -- the same limit codex-breakglass documents for
+    # /etc/codex -- so this bypasses what the user layer holds here: every plugin under
+    # ~/.config/opencode/plugins (rtk's and any of your own), like codex-breakglass drops
+    # every hook in ~/.codex/hooks.json. `--standalone` is required, not cosmetic: OpenCode
+    # v2's background service is a per-user singleton that keeps the config directory of
+    # whichever shell first started it, so only a private server actually reads the
+    # overlay directory (github.com/anomalyco/opencode/issues/58141). Your opencode.json,
+    # the instructions link, auth and sessions are untouched.
+    ++ lib.optionals opencodeEnabled [
+      (mkHomeOverlayBreakglass {
+        name = "opencode-breakglass";
+        clientPath = "${perUserSystemProfileBin}/opencode";
+        homeDir = "${config.home.homeDirectory}/.config/opencode";
+        homeEnvVar = "OPENCODE_CONFIG_DIR";
+        managedFiles = [ "plugins" ];
+        extraArgs = [ "--standalone" ];
       })
     ];
 }

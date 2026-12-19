@@ -287,6 +287,7 @@ in
         echo "committing your personal profile choice into that repo (see its own --help/output"
         echo "for the per-client mechanism), or by hand, e.g.:"
         echo '  .cursor/mcp.json: { "mcpServers": { "nix-dotfiles": { "command": "mcp-profile-nix-dotfiles" } } }'
+        echo '  .opencode/opencode.json: { "mcp": { "servers": { "mcp-profile-nix-dotfiles": { "type": "local", "command": ["mcp-profile-nix-dotfiles"] } } } }'
         echo
         echo "Codex OAuth note: profiles that contain OAuth HTTP servers are written as"
         echo "direct Codex HTTP MCP entries instead of stdio profile proxies. Example:"
@@ -303,8 +304,9 @@ in
       #   - Claude Code has a real private-per-project scope built in
       #     (`claude mcp add`'s default `local` scope, stored in ~/.claude.json
       #     keyed by this repo's path) -- zero repo footprint, nothing to hide.
-      #   - Cursor/Codex/Vibe have no such scope: their project config
-      #     (.cursor/mcp.json, .codex/config.toml, .vibe/config.toml) is either
+      #   - Cursor/Codex/Vibe/OpenCode have no such scope: their project config
+      #     (.cursor/mcp.json, .codex/config.toml, .vibe/config.toml,
+      #     .opencode/opencode.json) is either
       #     absent (write it, then list it in .git/info/exclude -- a per-clone
       #     ignore list that lives inside .git/ itself, never touches the
       #     shared .gitignore, invisible to `git status`/diffs/PRs) or already
@@ -460,6 +462,51 @@ in
         if keep_private ".vibe/config.toml"; then
           mkdir -p .vibe
           ${onboardPython}/bin/python3 ${onboardVibeScript} .vibe/config.toml "$entry_name" "$binary"
+        else
+          failed=1
+        fi
+        echo
+
+        # Create-if-missing, refuse a file that is not plain JSON, then set one entry
+        # with jq and replace atomically. Like keep_private, it says what it did instead
+        # of failing the run.
+        set_json_entry() {
+          local file="$1" filter="$2" tmp
+          if ! ${pkgs.jq}/bin/jq empty "$file" >/dev/null 2>&1; then
+            echo "   $file is not plain JSON (comments are not accepted here); add the entry by hand." >&2
+            return 1
+          fi
+          tmp="$(mktemp)"
+          if ${pkgs.jq}/bin/jq --arg key "$entry_name" --arg cmd "$binary" "$filter" "$file" > "$tmp"; then
+            mv "$tmp" "$file"
+          else
+            rm -f "$tmp"
+            echo "   could not update $file; add the entry by hand." >&2
+            return 1
+          fi
+        }
+
+        echo "-- OpenCode --"
+        if keep_private ".opencode/opencode.json"; then
+          if ! command -v opencode >/dev/null 2>&1; then
+            echo "   skipped: opencode is not on PATH"
+          else
+            # `mcp.servers.<name>` is the OpenCode 2 layout (opencode.ai/docs/mcp-servers
+            # #config); v1 reads a different shape and cannot be given this entry.
+            case "$(opencode --version 2>/dev/null)" in
+              *v2.*|*v[3-9].*|*v[1-9][0-9].*)
+                mkdir -p .opencode
+                [ -f .opencode/opencode.json ] || echo '{}' > .opencode/opencode.json
+                if set_json_entry .opencode/opencode.json \
+                  '.mcp.servers[$key] = {"type": "local", "command": [$cmd]}'; then
+                  echo "   added to .opencode/opencode.json (OpenCode 2 layout)"
+                fi
+                ;;
+              *)
+                echo "   skipped: this entry needs OpenCode 2 or newer"
+                ;;
+            esac
+          fi
         else
           failed=1
         fi

@@ -18,6 +18,7 @@
     ./headroom.nix
     ./mcp-profiles.nix
     ./ollama.nix
+    ./opencode.nix
     ./rtk.nix
     ./serena.nix
     ./vibe.nix

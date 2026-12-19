@@ -9,7 +9,7 @@ rec {
   # (`renderedSkillPathsFor`, hosts/shared/ai-agent-catalog.nix and
   # home/features/ai/agent-catalog.nix) and the instruction links below -- adding a client
   # is one entry here plus its renderer, never an edit to each consumer's copy of the list.
-  clientTargets = [ "codex" "claude" "cursor" "vibe" ];
+  clientTargets = [ "codex" "claude" "cursor" "vibe" "opencode" ];
 
   # Human-readable names, for option descriptions.
   clientLabels = {
@@ -17,18 +17,22 @@ rec {
     claude = "Claude Code";
     cursor = "Cursor";
     vibe = "Vibe";
+    opencode = "OpenCode";
   };
 
   # Per-client user-level instruction files that link to the one shared
   # ~/.agents/AGENTS.md (home/features/ai/agent-instructions.nix), keyed by client.
   # Cursor is absent on purpose: its User Rules are GUI-only and never reach disk
   # (cursor.com/help/customization/rules). Each of the others reads exactly this path as
-  # its global context file: Codex `~/.codex/AGENTS.md`, Vibe `~/.vibe/AGENTS.md`. Claude
-  # Code reads AGENTS.md only at project level, so its link is `~/.claude/CLAUDE.md`.
+  # its global context file: Codex `~/.codex/AGENTS.md`, Vibe `~/.vibe/AGENTS.md`, OpenCode
+  # `~/.config/opencode/AGENTS.md` (opencode.ai/docs/rules #scope; without it OpenCode
+  # falls back to ~/.claude/CLAUDE.md). Claude Code reads AGENTS.md only at project level,
+  # so its link is `~/.claude/CLAUDE.md`.
   instructionFiles = {
     codex = ".codex/AGENTS.md";
     claude = ".claude/CLAUDE.md";
     vibe = ".vibe/AGENTS.md";
+    opencode = ".config/opencode/AGENTS.md";
   };
 
   # Package-manager launched MCP/runtime packages must be pinned in one place,
@@ -251,14 +255,19 @@ rec {
         ++ args;
     };
 
-  # Per-client user-level skill directory. `codex` and `vibe` both follow the Agent
-  # Skills spec and read `~/.agents/skills/` directly, so they share one rendered copy
-  # instead of a per-client duplicate.
+  # Per-client user-level skill directory. `codex`, `vibe` and `opencode` all implement
+  # the Agent Skills spec and read `~/.agents/skills/` directly, so they share one
+  # rendered copy instead of a per-client duplicate: OpenCode lists it under "Global
+  # compatibility: ~/.claude/skills, ~/.agents/skills" (opencode.ai/docs/skills
+  # #discovery). OpenCode also scans its own and the Claude directory, so rendering a
+  # skill to more than one of those would only create same-ID duplicates (the later
+  # source wins).
   skillTargetDir = target: {
     codex = ".agents/skills";
     claude = ".claude/skills";
     cursor = ".cursor/skills";
     vibe = ".agents/skills";
+    opencode = ".agents/skills";
   }.${target};
 
   skillTargetPath = target: name: "${skillTargetDir target}/${name}";

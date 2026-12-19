@@ -9,6 +9,7 @@ in
     ./ai-agents.nix
     ./claude-code.nix
     ./codex.nix
+    ./opencode.nix
   ];
 
   # GUI-launched Codex/Cursor processes do not reliably inherit the Home

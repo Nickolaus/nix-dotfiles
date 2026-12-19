@@ -20,6 +20,7 @@ in
       section here; it renders once to ~/.agents/AGENTS.md, and each agent's
       global instructions path links to that same file. Claude Code reads
       AGENTS.md only at project level, so ~/.claude/CLAUDE.md is a link too.
+      OpenCode reads ~/.config/opencode/AGENTS.md as its global context file.
     '';
   };
 

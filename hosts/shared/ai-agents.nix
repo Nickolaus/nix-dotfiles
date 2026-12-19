@@ -359,6 +359,13 @@ in
       vibe.enable = mkEnableOption "Mistral Vibe configuration rendering" // {
         default = true;
       };
+
+      # OpenCode's shared MCP definitions are rendered into its system config layer
+      # (hosts/shared/opencode.nix), which only a NixOS/nix-darwin host can write -- the
+      # same scope as Codex's /etc/codex/managed_config.toml.
+      opencode.enable = mkEnableOption "OpenCode configuration rendering" // {
+        default = true;
+      };
     };
 
     crawl4ai = {
@@ -495,7 +502,7 @@ in
           # documented per-project stdio MCP config path in this repo's other
           # native entries, so it's left out here too, same as elsewhere.
           command = "${codebaseMemoryScopedWrapper}";
-          targets = [ "codex" "claude" "vibe" ];
+          targets = [ "codex" "claude" "vibe" "opencode" ];
         };
         headroom = mkUvxMcpServer {
           # The MCP command imports proxy modules at CLI registration time.
@@ -616,7 +623,8 @@ in
         until a repo supplies project-local MCP config with scoped state. A
         repo pulls a profile in with one committed stdio entry in its own
         project-native MCP config (`.mcp.json`,
-        `.cursor/mcp.json`, `.codex/config.toml`, `.vibe/config.toml`),
+        `.cursor/mcp.json`, `.codex/config.toml`, `.vibe/config.toml`,
+        `.opencode/opencode.json`),
         e.g. `{ "command": "mcp-profile-nix-dotfiles" }`.
       '';
     };
