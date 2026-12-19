@@ -15,6 +15,29 @@ if [[ -n "$nix_files" ]]; then
     done <<<"$nix_files"
 fi
 
+# libnixf semantic check on staged .nix files (same engine as the nixd LSP).
+# Unused module-header arguments are a deliberate convention here, so that
+# finding class is filtered. Everything else -- parse errors, duplicated
+# attrnames, unused let/with bindings -- fails the commit.
+if [[ -n "$nix_files" ]]; then
+    if command -v nixf-diagnose > /dev/null 2>&1; then
+        echo "pre-commit: libnixf diagnostics on staged .nix files" >&2
+        while IFS= read -r f; do
+            out=$(nixf-diagnose "$f" 2>&1 \
+                | sed 's/\x1b\[[0-9;]*m//g' \
+                | grep -v 'sema-unused-def-lambda-noarg-formal' \
+                || true)
+            if grep -qE '^\[[a-z-]+\] (Error|Warning)' <<< "$out"; then
+                echo "error: libnixf diagnostics in $f:" >&2
+                printf '%s\n' "$out" >&2
+                exit 1
+            fi
+        done <<< "$nix_files"
+    else
+        echo "pre-commit: skipping libnixf check (nixf-diagnose not installed)" >&2
+    fi
+fi
+
 sh_files=$(grep -E '\.sh$' <<<"$staged" || true)
 if [[ -n "$sh_files" ]]; then
     echo "pre-commit: bash -n on staged scripts" >&2

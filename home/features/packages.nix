@@ -9,6 +9,7 @@
     nixpkgs-fmt
     nh
     nixd         # Nix language server -- also what Serena's LSP backend uses for Nix-aware navigation
+    nixf-diagnose # libnixf CLI (same engine as nixd); pre-commit semantic check for staged .nix files
     nix-tree     # Interactive closure browser: which package makes a generation big
     nix-du       # Store graph weighted by what GC would actually free; renders via graphviz
     
