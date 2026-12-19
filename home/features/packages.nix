@@ -125,6 +125,7 @@
     cursor-cli               # Cursor CLI agent for AI-powered code editing
     codex                    # OpenAI's coding agent
     opencode                 # Multi-provider agentic coding CLI (opencode.ai)
+    pi-coding-agent          # Pi coding agent (pi.dev); installs the `pi` binary
     
     # ═══════════════════════════════════════════════════════════════════════════
     # 📊 DATA & ANALYTICS

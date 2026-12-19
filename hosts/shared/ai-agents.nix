@@ -366,6 +366,10 @@ in
       opencode.enable = mkEnableOption "OpenCode configuration rendering" // {
         default = true;
       };
+
+      pi.enable = mkEnableOption "Pi configuration rendering" // {
+        default = true;
+      };
     };
 
     crawl4ai = {
@@ -502,7 +506,7 @@ in
           # documented per-project stdio MCP config path in this repo's other
           # native entries, so it's left out here too, same as elsewhere.
           command = "${codebaseMemoryScopedWrapper}";
-          targets = [ "codex" "claude" "vibe" "opencode" ];
+          targets = [ "codex" "claude" "vibe" "opencode" "pi" ];
         };
         headroom = mkUvxMcpServer {
           # The MCP command imports proxy modules at CLI registration time.
@@ -624,7 +628,7 @@ in
         repo pulls a profile in with one committed stdio entry in its own
         project-native MCP config (`.mcp.json`,
         `.cursor/mcp.json`, `.codex/config.toml`, `.vibe/config.toml`,
-        `.opencode/opencode.json`),
+        `.opencode/opencode.json`, `.pi/mcp.json`),
         e.g. `{ "command": "mcp-profile-nix-dotfiles" }`.
       '';
     };
@@ -772,6 +776,23 @@ in
           message = "aiAgents.mcpServers.${name}.workingDirectory must be an absolute path.";
         })
         config.aiAgents.mcpServers
+      # pi validates mcp.json against the schema it ships (additionalProperties: false)
+      # and skips an invalid entry at load instead of failing loudly, so a server it
+      # cannot represent must fail here, at eval. Its server-name pattern and its lack of
+      # SSE support are both stated in that schema and in its docs/mcp.md.
+      ++ lib.concatLists (lib.mapAttrsToList
+        (name: server:
+          lib.optionals (builtins.elem "pi" server.targets) [
+            {
+              assertion = builtins.match "^[A-Za-z0-9_-]+$" name != null;
+              message = "aiAgents.mcpServers.${name}: pi server names may contain only letters, digits, _ and -; rename the server or remove \"pi\" from its targets.";
+            }
+            {
+              assertion = server.type != "sse";
+              message = "aiAgents.mcpServers.${name}: pi rejects the legacy SSE transport; use type = \"http\" or remove \"pi\" from its targets.";
+            }
+          ])
+        config.aiAgents.mcpServers)
       ++ lib.concatMap
         (profileName:
           let

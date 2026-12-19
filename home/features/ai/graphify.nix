@@ -46,9 +46,9 @@ let
   # "cursor" is deliberately excluded here: its integration is a `.cursor/rules/*.mdc`
   # file that graphify always writes relative to cwd, with no global-home equivalent --
   # so it only makes sense at project scope (graphify-onboard, below). "agents" is the
-  # cross-framework Agent-Skills spec location (~/.agents/skills/), which Vibe reads
-  # directly (see vibe.nix) -- so it covers Vibe too even though upstream has no
-  # dedicated Vibe platform.
+  # cross-framework Agent-Skills spec location (~/.agents/skills/), which Vibe, OpenCode
+  # and pi read directly (see hosts/shared/ai-agents-lib.nix `skillTargetDir`) -- so it
+  # covers them too even though upstream has no dedicated platform for them.
   globalPlatforms = [ "claude" "codex" "agents" ];
   upstreamGlobalPlatforms = [ "codex" "agents" ];
   userSkillPath = {

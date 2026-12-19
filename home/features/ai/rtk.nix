@@ -41,9 +41,9 @@ let
       CLI call that exits immediately.
 
       Once the hook is installed (on by default -- see `rtk-status`), every Bash
-      command Claude Code, Codex, Cursor or Vibe runs is transparently rewritten
-      through `rtk` first -- no behavior change needed from you. Non-Bash tools
-      and `WebSearch` are out of scope; use explicit `rtk <cmd>` there.
+      command Claude Code, Codex, Cursor, Vibe, OpenCode or Pi runs is transparently
+      rewritten through `rtk` first -- no behavior change needed from you. Non-Bash
+      tools and `WebSearch` are out of scope; use explicit `rtk <cmd>` there.
 
       `rtk bypass -- <command>`: run a command with zero filtering, still
       tracked in `rtk gain`. Only when filtered output is actually
@@ -125,6 +125,15 @@ let
   # other writer of this path in this repo, so a plain home.file is enough; no
   # mkJsonMergeActivation needed since this isn't a shared-key merge.
   opencodePluginSource = pkgs.rtk.src + "/hooks/opencode/rtk.ts";
+
+  # Same pattern for pi: `rtk init --agent pi --global` copies this exact file to
+  # ~/.pi/agent/extensions/rtk.ts (rtk src/hooks/init/pi.rs; hooks/pi/README.md), and pi
+  # loads every ~/.pi/agent/extensions/*.ts as a global extension by itself
+  # (pi-coding-agent docs/extensions.md), so a Nix store link is the whole install. It
+  # rewrites through `rtk rewrite` on PATH and registers as a no-op when rtk is missing or
+  # too old. rtk's own installer also writes a Pi/OMP ownership sidecar next to the file;
+  # with no sidecar rtk treats ownership as uncertain and never claims the file.
+  piExtensionSource = pkgs.rtk.src + "/hooks/pi/rtk.ts";
 in
 {
   options.rtk = {
@@ -229,6 +238,13 @@ in
           echo "OpenCode plugin: missing $opencode_plugin"
         fi
         echo
+        pi_extension="$HOME/.pi/agent/extensions/rtk.ts"
+        if [ -f "$pi_extension" ]; then
+          echo "Pi extension:   ok      $pi_extension (Nix-managed, always present)"
+        else
+          echo "Pi extension:   missing $pi_extension"
+        fi
+        echo
 
         codex_requirements="/etc/codex/requirements.toml"
         if [ -f "$codex_requirements" ] && ${pkgs.gnugrep}/bin/grep -q 'rtk hook codex' "$codex_requirements"; then
@@ -244,8 +260,8 @@ in
         else
           echo "Vibe hook: not installed (Vibe isn't installed yet, or Home Manager hasn't applied)"
         fi
-        echo "All four hooks (Claude, Cursor, Codex, Vibe) now run the same native rtk"
-        echo "processor. Scope is inherent to rtk, not per-agent: only Bash-shaped tool"
+        echo "Every hook (Claude, Cursor, Codex, Vibe, Pi) and the OpenCode plugin now run the same"
+        echo "native rtk processor. Scope is inherent to rtk, not per-agent: only Bash-shaped tool"
         echo "calls get rewritten -- non-Bash tools and WebSearch always bypass it. Use"
         echo "explicit 'rtk <cmd>' there."
         echo
@@ -270,6 +286,7 @@ in
 
     home.file = {
       ".config/opencode/plugins/rtk.ts".source = opencodePluginSource;
+      ".pi/agent/extensions/rtk.ts".source = piExtensionSource;
     };
 
     agentInstructions.text = rtkInstructions;

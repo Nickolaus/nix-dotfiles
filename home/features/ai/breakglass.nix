@@ -7,6 +7,7 @@ let
   claudeEnabled = aiEnabled && aiCfg.targets.claude.enable;
   codexEnabled = aiEnabled && aiCfg.targets.codex.enable;
   vibeEnabled = aiEnabled && aiCfg.targets.vibe.enable;
+  piEnabled = aiEnabled && aiCfg.targets.pi.enable;
   opencodeEnabled = aiEnabled && aiCfg.targets.opencode.enable;
 
   # Same fix as rtk.nix/caveman.nix's perUserSystemProfileBin: Home Manager's
@@ -17,7 +18,7 @@ let
   # thing currently broken.
   perUserSystemProfileBin = "/etc/profiles/per-user/${config.home.username}/bin";
 
-  # Codex, Vibe and OpenCode have no per-source skip flag, so point the client's
+  # Codex, Vibe, pi and OpenCode have no per-source skip flag, so point the client's
   # home env var at a scratch directory holding a symlink to every entry of the
   # real home except the files this repo writes. Symlinks, not a copy:
   # ~/.codex holds many GB of sessions, and whatever the client writes in
@@ -80,6 +81,21 @@ in
         homeDir = "${config.home.homeDirectory}/.vibe";
         homeEnvVar = "VIBE_HOME";
         managedFiles = [ "config.toml" ".nix-managed-mcp-servers.json" "hooks.toml" ];
+      })
+    ]
+    # pi relocates its whole agent directory through PI_CODING_AGENT_DIR (its
+    # docs/environment-variables.md), the same home-overlay trick as Codex and Vibe
+    # above. Skipping `extensions` drops the rtk hook layer (home/features/ai/rtk.nix)
+    # and any extension of your own, the way codex-breakglass drops every hook in
+    # ~/.codex/hooks.json; auth.json, settings.json and sessions stay linked, so
+    # login and history carry over. The global instructions link stays too.
+    ++ lib.optionals piEnabled [
+      (mkHomeOverlayBreakglass {
+        name = "pi-breakglass";
+        clientPath = "${perUserSystemProfileBin}/pi";
+        homeDir = "${config.home.homeDirectory}/.pi/agent";
+        homeEnvVar = "PI_CODING_AGENT_DIR";
+        managedFiles = [ "mcp.json" ".nix-managed-mcp-servers.json" "extensions" ];
       })
     ]
     # OpenCode's shared MCP servers are system-level (/etc/opencode, hosts/shared/

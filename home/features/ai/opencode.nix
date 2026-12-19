@@ -68,7 +68,7 @@ let
     echo "as ~/.config/opencode/AGENTS.md -- every section the other agents get."
     echo
     echo "Skills: OpenCode scans the ~/.agents/skills/ directory itself -- the same directory"
-    echo "Codex and Vibe use -- so the catalog's skills need no separate rendering"
+    echo "Codex, Vibe and pi use -- so the catalog's skills need no separate rendering"
     echo "(agent-catalog-status). It also scans ~/.claude/skills/, so a skill rendered for"
     echo "Claude Code appears there too; the ~/.agents/skills copy is the one that wins."
     echo

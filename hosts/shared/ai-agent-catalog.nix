@@ -489,9 +489,10 @@ in
           i-have-adhd = {
             source = iHaveAdhdSrc + "/skills/i-have-adhd";
             # Upstream opts out of implicit invocation twice: frontmatter
-            # `disable-model-invocation: true` (Claude Code, Cursor, Vibe) and
-            # agents/openai.yaml `policy.allow_implicit_invocation: false`
-            # (Codex reads only this). implicit=false records that; it does not
+            # `disable-model-invocation: true` (Claude Code, Cursor, Vibe, OpenCode
+            # and pi all honor it) and agents/openai.yaml
+            # `policy.allow_implicit_invocation: false` (Codex reads only this).
+            # implicit=false records that; it does not
             # change rendering. The always-on behavior comes from
             # home/features/ai/adhd.nix injecting the same SKILL.md verbatim
             # into CLAUDE.md/AGENTS.md, not from this flag.

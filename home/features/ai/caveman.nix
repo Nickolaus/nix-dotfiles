@@ -143,10 +143,10 @@ let
   # since skill-based activation still needs *something* to trigger it
   # without the user typing a trigger phrase; the file's own content (it
   # already documents "Default: full" / "ACTIVE EVERY RESPONSE") does the
-  # rest. Codex/Vibe read this from their global AGENTS.md; Claude Code reads
-  # the equivalent from CLAUDE.md. None of these mutate app-owned
-  # settings/MCP state, so -- unlike the Claude plugin/hook install below --
-  # they're safe to enable unconditionally.
+  # rest. Codex, Vibe, OpenCode and pi read this from their global AGENTS.md;
+  # Claude Code reads the equivalent from CLAUDE.md. None of these mutate
+  # app-owned settings/MCP state, so -- unlike the Claude plugin/hook install
+  # below -- they're safe to enable unconditionally.
   cavemanSkillFile = cavemanSrc + "/skills/caveman/SKILL.md";
   cavemanDefaultInstructions = ''
     This skill activates by default at the start of every session -- no trigger
@@ -225,7 +225,7 @@ in
       echo "Caveman source: ${cavemanSrc}"
       echo "Claude hook node: ${claudeHookNode}"
       echo "User-level skills (auto-discovered, no manifest needed):"
-      echo "  Codex + Vibe follow the Agent Skills spec and read ~/.agents/skills/"
+      echo "  Codex, Vibe, OpenCode and pi follow the Agent Skills spec and read ~/.agents/skills/"
       echo "  Cursor also scans ~/.cursor/skills/ (cursor.com/docs/skills) -- catalog renders both"
       echo "  Source of truth: aiAgents.catalog.skills (owner=caveman)"
       ${cavemanSkillStatus}
@@ -237,9 +237,11 @@ in
         echo
       fi
       echo
-      echo "Full-intensity caveman style is ON BY DEFAULT for Codex, Vibe, and Claude Code --"
-      echo "each reads it from its own global instructions file (content is the pinned"
-      echo "SKILL.md embedded verbatim, single source of truth, not a hand-copied paraphrase):"
+      echo "Full-intensity caveman style is ON BY DEFAULT for every client with a global"
+      echo "instructions file (Codex, Vibe, OpenCode, pi and Claude Code) -- each reads it"
+      echo "from its own global instructions file, which links to the one shared file"
+      echo "(the pinned SKILL.md embedded verbatim as ~/.agents/AGENTS.md, single source of"
+      echo "truth, not a hand-copied paraphrase):"
       for f in ${lib.concatMapStringsSep " " (p: "\"$HOME/${p}\"") (builtins.attrValues aiAgentsLib.instructionFiles)}; do
         if [ -f "$f" ]; then
           echo "  ok      $f"
@@ -250,12 +252,13 @@ in
       echo "Source: ${cavemanSkillFile}"
       echo "Say 'stop caveman' or 'normal mode' to turn it off for the rest of a session; it"
       echo "resumes next session (it's a default, not a one-time toggle). Switch intensity with"
-      echo "'/caveman lite|full|ultra' (Codex/Vibe skill invocation) or by asking in plain language."
+      echo "the skill invoked by name ('/caveman lite|full|ultra' in Codex/Vibe, '/skill:caveman'"
+      echo "in pi, '@caveman' in OpenCode) or by asking in plain language."
       echo
       echo "Cursor has no global-rules file Nix can manage (User Rules are GUI-only, not exported"
       echo "to disk -- see cursor.com/help/customization/rules), so the skill above is *available*"
       echo "in Cursor (invoke with '/caveman' or a matching request) but not forced on-by-default"
-      echo "the way it is for the other three. To force it in Cursor too: Cursor Settings > Rules >"
+      echo "the way it is for the other clients. To force it in Cursor too: Cursor Settings > Rules >"
       echo "User Rules, and paste a short pointer at the skill (one-time manual step, per-machine)."
       echo
       echo "Claude hooks + statusline come from the pinned source (caveman.claudeHooks.enable,"

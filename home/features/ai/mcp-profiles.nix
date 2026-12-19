@@ -288,6 +288,7 @@ in
         echo "for the per-client mechanism), or by hand, e.g.:"
         echo '  .cursor/mcp.json: { "mcpServers": { "nix-dotfiles": { "command": "mcp-profile-nix-dotfiles" } } }'
         echo '  .opencode/opencode.json: { "mcp": { "servers": { "mcp-profile-nix-dotfiles": { "type": "local", "command": ["mcp-profile-nix-dotfiles"] } } } }'
+        echo '  .pi/mcp.json: { "mcpServers": { "mcp-profile-nix-dotfiles": { "command": "mcp-profile-nix-dotfiles" } } }'
         echo
         echo "Codex OAuth note: profiles that contain OAuth HTTP servers are written as"
         echo "direct Codex HTTP MCP entries instead of stdio profile proxies. Example:"
@@ -304,9 +305,9 @@ in
       #   - Claude Code has a real private-per-project scope built in
       #     (`claude mcp add`'s default `local` scope, stored in ~/.claude.json
       #     keyed by this repo's path) -- zero repo footprint, nothing to hide.
-      #   - Cursor/Codex/Vibe/OpenCode have no such scope: their project config
+      #   - Cursor/Codex/Vibe/OpenCode/pi have no such scope: their project config
       #     (.cursor/mcp.json, .codex/config.toml, .vibe/config.toml,
-      #     .opencode/opencode.json) is either
+      #     .opencode/opencode.json, .pi/mcp.json) is either
       #     absent (write it, then list it in .git/info/exclude -- a per-clone
       #     ignore list that lives inside .git/ itself, never touches the
       #     shared .gitignore, invisible to `git status`/diffs/PRs) or already
@@ -467,9 +468,9 @@ in
         fi
         echo
 
-        # Create-if-missing, refuse a file that is not plain JSON, then set one entry
-        # with jq and replace atomically. Like keep_private, it says what it did instead
-        # of failing the run.
+        # Shared by the two JSON project configs below (OpenCode, pi): create-if-missing,
+        # refuse a file that is not plain JSON, then set one entry with jq and replace
+        # atomically. Like keep_private, it says what it did instead of failing the run.
         set_json_entry() {
           local file="$1" filter="$2" tmp
           if ! ${pkgs.jq}/bin/jq empty "$file" >/dev/null 2>&1; then
@@ -506,6 +507,18 @@ in
                 echo "   skipped: this entry needs OpenCode 2 or newer"
                 ;;
             esac
+          fi
+        else
+          failed=1
+        fi
+        echo
+
+        echo "-- Pi --"
+        if keep_private ".pi/mcp.json"; then
+          mkdir -p .pi
+          [ -f .pi/mcp.json ] || echo '{}' > .pi/mcp.json
+          if set_json_entry .pi/mcp.json '.mcpServers[$key] = {"command": $cmd}'; then
+            echo "   added to .pi/mcp.json (pi loads it once the project is trusted: /trust)"
           fi
         else
           failed=1

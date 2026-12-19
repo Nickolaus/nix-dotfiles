@@ -19,6 +19,7 @@
     ./mcp-profiles.nix
     ./ollama.nix
     ./opencode.nix
+    ./pi.nix
     ./rtk.nix
     ./serena.nix
     ./vibe.nix

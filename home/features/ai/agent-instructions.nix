@@ -18,9 +18,10 @@ in
     description = ''
       Global instructions every AI agent reads. Feature modules append their
       section here; it renders once to ~/.agents/AGENTS.md, and each agent's
-      global instructions path links to that same file. Claude Code reads
-      AGENTS.md only at project level, so ~/.claude/CLAUDE.md is a link too.
-      OpenCode reads ~/.config/opencode/AGENTS.md as its global context file.
+      global instructions path links to that same file (Codex, Vibe, OpenCode and
+      pi each read their own AGENTS.md there). Claude Code reads AGENTS.md only at
+      project level, so ~/.claude/CLAUDE.md is a link too. Cursor has no global
+      rules file on disk, so it gets no link.
     '';
   };
 

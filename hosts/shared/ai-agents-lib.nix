@@ -1,6 +1,6 @@
 { lib, pkgs }:
 let
-  inherit (lib) concatMap concatStringsSep escapeShellArg optionalString;
+  inherit (lib) concatMap concatStringsSep escapeShellArg escapeShellArgs optionalString;
 in
 rec {
   # Every agent client configuration is rendered for, in a stable display order.
@@ -9,30 +9,33 @@ rec {
   # (`renderedSkillPathsFor`, hosts/shared/ai-agent-catalog.nix and
   # home/features/ai/agent-catalog.nix) and the instruction links below -- adding a client
   # is one entry here plus its renderer, never an edit to each consumer's copy of the list.
-  clientTargets = [ "codex" "claude" "cursor" "vibe" "opencode" ];
+  clientTargets = [ "codex" "claude" "cursor" "vibe" "opencode" "pi" ];
 
-  # Human-readable names, for option descriptions.
+  # Human-readable names, for option descriptions, status scripts and generated docs.
   clientLabels = {
     codex = "Codex";
     claude = "Claude Code";
     cursor = "Cursor";
     vibe = "Vibe";
     opencode = "OpenCode";
+    pi = "Pi";
   };
 
   # Per-client user-level instruction files that link to the one shared
   # ~/.agents/AGENTS.md (home/features/ai/agent-instructions.nix), keyed by client.
   # Cursor is absent on purpose: its User Rules are GUI-only and never reach disk
-  # (cursor.com/help/customization/rules). Each of the others reads exactly this path as
-  # its global context file: Codex `~/.codex/AGENTS.md`, Vibe `~/.vibe/AGENTS.md`, OpenCode
+  # (cursor.com/help/customization/rules). Codex, Vibe, OpenCode and pi are listed
+  # because each reads exactly this path as its global context file: Codex
+  # `~/.codex/AGENTS.md`, Vibe `~/.vibe/AGENTS.md`, OpenCode
   # `~/.config/opencode/AGENTS.md` (opencode.ai/docs/rules #scope; without it OpenCode
-  # falls back to ~/.claude/CLAUDE.md). Claude Code reads AGENTS.md only at project level,
-  # so its link is `~/.claude/CLAUDE.md`.
+  # falls back to ~/.claude/CLAUDE.md), pi `~/.pi/agent/AGENTS.md` (docs.pi.dev/latest/
+  # configuration #agent-directory).
   instructionFiles = {
     codex = ".codex/AGENTS.md";
     claude = ".claude/CLAUDE.md";
     vibe = ".vibe/AGENTS.md";
     opencode = ".config/opencode/AGENTS.md";
+    pi = ".pi/agent/AGENTS.md";
   };
 
   # Package-manager launched MCP/runtime packages must be pinned in one place,
@@ -87,6 +90,15 @@ rec {
   # genuinely different control flow (delete-only vs. full merge with a state sidecar), not
   # just a different filter string, so forcing them through this same shape would add
   # coupling instead of removing duplication.
+  #
+  # Two optional hooks cover a caller that needs more than the single value file:
+  # `extraJqArgs` appends shell-escaped jq arguments after that `--slurpfile` (e.g. a second
+  # `--slurpfile` holding a previously-managed-names sidecar), and `afterSuccess` runs
+  # after the merged file has replaced the original -- success path only, so a sidecar is
+  # never advanced past a merge that was skipped as invalid JSON. Callers that use
+  # `extraJqArgs` to slurp a runtime file must make sure that file exists first: jq
+  # fails on a missing --slurpfile, and a jq failure aborts the activation script (Home
+  # Manager runs it under `set -e`) rather than risk `mv`-ing a truncated file into place.
   mkJsonMergeActivation =
     { configPath
     , defaultContent ? "{}"
@@ -94,6 +106,8 @@ rec {
     , jqFilter
     , valueFile
     , invalidJsonWarning
+    , extraJqArgs ? [ ]
+    , afterSuccess ? ""
     }:
     ''
       config_file=${escapeShellArg configPath}
@@ -104,9 +118,11 @@ rec {
       if ${pkgs.jq}/bin/jq empty "$config_file" >/dev/null 2>&1; then
         tmp_file="$(mktemp)"
         ${pkgs.jq}/bin/jq --slurpfile ${jqArgName} ${escapeShellArg valueFile} \
+          ${escapeShellArgs extraJqArgs} \
           ${escapeShellArg jqFilter} \
           "$config_file" > "$tmp_file"
         mv "$tmp_file" "$config_file"
+        ${afterSuccess}
       else
         echo ${escapeShellArg invalidJsonWarning} >&2
       fi
@@ -255,19 +271,23 @@ rec {
         ++ args;
     };
 
-  # Per-client user-level skill directory. `codex`, `vibe` and `opencode` all implement
-  # the Agent Skills spec and read `~/.agents/skills/` directly, so they share one
-  # rendered copy instead of a per-client duplicate: OpenCode lists it under "Global
-  # compatibility: ~/.claude/skills, ~/.agents/skills" (opencode.ai/docs/skills
-  # #discovery). OpenCode also scans its own and the Claude directory, so rendering a
-  # skill to more than one of those would only create same-ID duplicates (the later
-  # source wins).
+  # Per-client user-level skill directory. `codex`, `vibe`, `opencode` and `pi` all
+  # implement the Agent Skills spec and read `~/.agents/skills/` directly, so they share
+  # one rendered copy instead of a per-client duplicate:
+  #   - OpenCode: "Global compatibility: ~/.claude/skills, ~/.agents/skills"
+  #     (opencode.ai/docs/skills #discovery).
+  #   - pi: "Pi also supports the Agent Skills locations ~/.agents/skills/"
+  #     (its bundled docs/skills.md).
+  # OpenCode and pi additionally scan their own and the Claude directory, so rendering a
+  # skill to more than one of those would only create same-ID duplicates: pi keeps the
+  # first-discovered copy and warns, and OpenCode makes the later source win.
   skillTargetDir = target: {
     codex = ".agents/skills";
     claude = ".claude/skills";
     cursor = ".cursor/skills";
     vibe = ".agents/skills";
     opencode = ".agents/skills";
+    pi = ".agents/skills";
   }.${target};
 
   skillTargetPath = target: name: "${skillTargetDir target}/${name}";
