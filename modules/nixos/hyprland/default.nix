@@ -110,7 +110,7 @@
 
   # Font configuration for Hyprland
   fonts = {
-    packages = with pkgs; [
+    packages = [
       # Fonts are managed in ../shared/fonts.nix
       # Additional Hyprland-specific fonts here if needed
     ];

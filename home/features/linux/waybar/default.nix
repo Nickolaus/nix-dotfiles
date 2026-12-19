@@ -3,9 +3,6 @@
 # Waybar status bar configuration
 # Toggleable via waybar.enable option
 
-let
-  cfg = config.programs.waybar;
-in
 lib.mkIf pkgs.stdenv.hostPlatform.isLinux {
   programs.waybar = {
     enable = lib.mkDefault true; # Toggle: set to false to disable

@@ -1,7 +1,7 @@
 { config, lib, pkgs, ... }:
 
 let
-  inherit (lib) escapeShellArg filterAttrs mkIf mkMerge optional optionalAttrs;
+  inherit (lib) escapeShellArg filterAttrs mkIf mkMerge optionalAttrs;
 
   aiAgentsLib = import ./ai-agents-lib.nix { inherit lib pkgs; };
   tomlFormat = pkgs.formats.toml { };

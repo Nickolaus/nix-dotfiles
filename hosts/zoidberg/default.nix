@@ -41,7 +41,7 @@
     ];
   };
 
-  environment.systemPackages = with pkgs; [
+  environment.systemPackages = [
     # System-level packages only (CLI tools, system utilities)
     # GUI applications should be in home/features/darwin/packages.nix
   ];
