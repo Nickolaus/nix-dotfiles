@@ -30,7 +30,13 @@ let
     pkgs.writeShellScriptBin name ''
       set -euo pipefail
       shopt -s nullglob dotglob
-      tmp="$(mktemp -d)"
+      # Not the system temp directory: Codex 0.177 refuses to create its helper
+      # binaries (apply_patch, the Linux sandbox helper) under /tmp and warns
+      # on every start. The per-user runtime dir, or the cache dir on hosts
+      # without one, is private to this user and cleaned up at logout.
+      scratch_base="''${XDG_RUNTIME_DIR:-$HOME/.cache}"
+      mkdir -p "$scratch_base"
+      tmp="$(mktemp -d -p "$scratch_base")"
       trap 'rm -rf "$tmp"' EXIT
       for entry in ${lib.escapeShellArg homeDir}/*; do
         case "''${entry##*/}" in
@@ -51,9 +57,29 @@ in
         # ~/.claude/settings.json is never read), and --strict-mcp-config with
         # no --mcp-config loads zero MCP servers. Not --bare: it reads auth
         # only from ANTHROPIC_API_KEY or apiKeyHelper, never the OAuth login.
+        #
+        # --strict-mcp-config is left out when a managed MCP file is deployed
+        # (aiAgents.claude.managedMcp.enable, hosts/shared/claude-code.nix): Claude
+        # Code exits at startup rather than skip those servers
+        # (code.claude.com/docs/en/managed-mcp). The wrapper says so instead of
+        # starting a session that would close at once.
+        strict=()
+        managed_mcp=""
+        for candidate in /etc/claude-code/managed-mcp.json "/Library/Application Support/ClaudeCode/managed-mcp.json"; do
+          if [ -e "$candidate" ]; then
+            managed_mcp="$candidate"
+          fi
+        done
+        if [ -z "$managed_mcp" ]; then
+          strict=(--strict-mcp-config)
+        else
+          echo "claude-breakglass: $managed_mcp is deployed and Claude Code exits at startup with --strict-mcp-config, so the managed MCP servers load in this run." >&2
+        fi
+        # "''${strict[@]+"''${strict[@]}"}" is the empty-array-safe expansion for
+        # bash 3.2 (macOS) under set -u.
         exec "${perUserSystemProfileBin}/claude" \
           --setting-sources "" \
-          --strict-mcp-config \
+          "''${strict[@]+"''${strict[@]}"}" \
           "$@"
       '')
     ]
