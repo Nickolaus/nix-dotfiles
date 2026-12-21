@@ -77,7 +77,7 @@ rec {
       # renovate: datasource=pypi depName=headroom-ai versioning=pep440
       headroom = "0.46.0";
       # renovate: datasource=pypi depName=mcp-nixos versioning=pep440
-      nixos = "3.1.2";
+      nixos = "3.2.0";
       # renovate: datasource=pypi depName=pyghidra-mcp versioning=pep440
       pyghidraMcp = "0.3.0";
       # renovate: datasource=pypi depName=mcp-server-time versioning=pep440
