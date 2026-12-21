@@ -12,7 +12,14 @@ local TabSwitch = {}
 
 local passthrough = {
     ["com.jetbrains.PhpStorm"] = true,          -- Switcher on meta TAB (phpstorm keymap patch)
-    ["com.todesktop.230313mzl4w4u92"] = true,   -- Grok Build: cmd+tab in Cursor keybindings.json
+    -- VS Code-family editors bind cmd+tab in their keybindings.json
+    -- (home/features/editors/vscode-family): keep this list in step with it.
+    ["com.todesktop.230313mzl4w4u92"] = true,   -- Grok Build (Cursor)
+    ["com.microsoft.VSCode"] = true,            -- Visual Studio Code
+    -- Terminals turn the physical Ctrl key (Cmd) back into Ctrl themselves
+    -- (home/features/terminals/terminal-keys.nix).
+    ["com.github.wez.wezterm"] = true,          -- WezTerm
+    ["com.mitchellh.ghostty"] = true,           -- Ghostty
 }
 
 local tabKeyCode = hs.keycodes.map.tab

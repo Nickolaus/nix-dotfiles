@@ -90,6 +90,8 @@ in
     #   ctrl(-shift)-arrows, which AeroSpace binds to window focus and move.
     # - 64/65 Spotlight on Cmd(+Option)+Space: physical Ctrl+Space is code
     #   completion in the IDEs.
+    # - 28/30/184 screenshots on Cmd+Shift+3/4/5: physical Ctrl+Shift+3..5 go to
+    #   terminal tabs; Shottr takes screenshots (ScreenshotShortcuts.lua).
     # -dict-add writes only these ids and keeps every other entry of
     # AppleSymbolicHotKeys; writing the whole key (CustomUserPreferences)
     # would reset the rest. Mission Control stays on the F3 key and the
@@ -99,6 +101,7 @@ in
       for spec in 1:48:1048576 2:48:1179648 \
                   32:126:8650752 33:125:8650752 34:126:8781824 35:125:8781824 \
                   64:49:1048576 65:49:1572864 \
+                  28:20:1179648 30:21:1179648 184:23:1179648 \
                   79:123:8650752 80:123:8781824 81:124:8650752 82:124:8781824; do
         IFS=: read -r id key mods <<< "$spec"
         run /usr/bin/defaults write com.apple.symbolichotkeys AppleSymbolicHotKeys -dict-add "$id" \

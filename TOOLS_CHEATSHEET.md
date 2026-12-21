@@ -56,6 +56,34 @@ Alt + Tab                # Window switcher (AltTab app)
 Ctrl + Tab               # Next tab in the app (Hammerspoon TabSwitch.lua; macOS Cmd+Tab switcher disabled)
 ```
 
+#### Terminal keys
+In WezTerm and Ghostty the physical Ctrl key is the shell's Ctrl, as in Windows
+Terminal; tab keys follow WezTerm's Linux defaults, so WezTerm on the Linux hosts
+behaves the same. One source: `home/features/terminals/terminal-keys.nix`.
+
+```bash
+Ctrl + C                 # Copy (and clear the selection) when text is selected, else interrupt (^C)
+Ctrl + V                 # Paste
+Ctrl + R / L / D / A / W # Shell keys (history, clear, EOF, line start, delete word)
+Ctrl + Shift + C / V     # Copy / paste
+Ctrl + Shift + T / N / W # New tab / new window / close tab
+Ctrl + Shift + 1..9      # Go to tab 1..9
+Ctrl + Tab / PageDown    # Next tab (Shift+Tab / PageUp: previous)
+Ctrl + Shift + F / P / K # Find / command palette / clear scrollback
+Ctrl + + / - / 0         # Font size up / down / reset
+Ctrl + Alt + Left/Right  # Line start / end
+Ctrl + Backspace/Delete  # Delete word backward / forward
+Alt + key                # Meta (left Alt, so Alt+Left/Right is the shell's, as on Linux)
+AltGr + key              # Characters @ { [ ] } \ ~ |
+```
+
+The integrated terminal of VS Code-based editors (VS Code, Grok Build/Cursor) gets
+Ctrl+C/V, Ctrl+Shift+C/V, Ctrl+A/D/E/L/R/U/W/Y/Z, Ctrl+Left/Right, Ctrl+Alt+Left/Right
+and Ctrl+Backspace/Delete; tabs, Ctrl+H and the Ctrl+K chords stay the editor's.
+All of them share one managed `keybindings.json` from `home/features/editors/vscode-family/`;
+add another editor to its `editors` list. PhpStorm's terminal has no key-sequence
+setting: there the Win key is the shell's Ctrl.
+
 #### Monitoring & Debugging
 ```bash
 # Check AeroSpace status

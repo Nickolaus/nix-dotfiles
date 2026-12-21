@@ -1,7 +1,7 @@
 { ... }: {
   imports = [
-    ./cursor
     ./nvim
     ./phpstorm
+    ./vscode-family
   ];
 } 

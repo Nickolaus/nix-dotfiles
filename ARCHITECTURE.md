@@ -51,7 +51,7 @@ nix-dotfiles/
 │       ├── git/                   # Git configuration
 │       ├── secrets/               # SOPS-encrypted secrets
 │       ├── editors/               # Text editors (nvim)
-│       ├── terminals/             # Terminal applications (tmux, wezterm)
+│       ├── terminals/             # Terminal applications (tmux, wezterm, ghostty)
 │       ├── development/           # Development tools (go, php)
 │       ├── ai/                    # AI & ML tools (ollama)
 │       ├── darwin/                # macOS-specific user configurations
