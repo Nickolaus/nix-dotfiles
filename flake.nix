@@ -54,7 +54,7 @@
     # The user's own skills. No upstream tags; pinned by commit, which its
     # ADR 0004 names as the update unit.
     nickolaus-skills = {
-      url = "github:Nickolaus/skills/5febe01c6c8ec46de7c476dc079f7497157f2e25";
+      url = "github:Nickolaus/skills/c18129935aa3936023f9580a13b3abfa60cebc7b";
       flake = false;
     };
 
