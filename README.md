@@ -713,7 +713,7 @@ Configure your MX Master 3S gesture button to trigger workspace and window manag
 | **← Left**  | Send Keys  | `Ctrl+Shift+P` | Previous workspace |
 | **→ Right** | Send Keys  | `Ctrl+Shift+N` | Next workspace |
 | **↑ Up**    | Send Keys  | `Cmd+Ctrl+F` | **Toggle Fullscreen** |
-| **↓ Down**  | Send Keys  | `Cmd+Shift+X` | **Shottr area capture** |
+| **↓ Down**  | Send Keys  | `Ctrl+Shift+S` | **Shottr area capture** |
 | **Click Only** | Mission Control | – | **Mission Control** (window overview) |
 
 #### 🎯 Why This Setup Works Great
@@ -729,21 +729,22 @@ Configure your MX Master 3S gesture button to trigger workspace and window manag
 #### 🔄 Alternative Options (If You Prefer Different Actions)
 
 **Screenshot Alternatives:**
-- **Down**: `Cmd+Ctrl+Shift+X` → Full screen Shottr capture
-- **Down**: `Cmd+Ctrl+Shift+W` → Window Shottr capture
-- **Down**: `Cmd+Shift+4` → Native macOS screenshot selection
+- **Down**: `Ctrl+Shift+F` → Full screen Shottr capture
+- **Down**: `Ctrl+Shift+W` → Window Shottr capture
+
+macOS's own `Cmd+Shift+3/4/5` screenshots are disabled: those keys are physical Ctrl+Shift+3..5, which switch terminal tabs.
 
 #### Screenshot Shortcuts
 
 **macOS (Shottr via Hammerspoon):**
-- `Cmd+Shift+X`: area capture
-- `Cmd+Ctrl+Shift+X`: fullscreen capture
-- `Cmd+Ctrl+Shift+W`: window capture
-- `Cmd+Ctrl+Shift+S`: scrolling capture
-- `Cmd+Ctrl+Shift+R`: repeat previous area capture
-- `Cmd+Ctrl+Shift+O`: OCR
+- `Ctrl+Shift+S`: area capture (physical Win+Shift+S, as on Windows)
+- `Ctrl+Shift+T`: OCR (physical Win+Shift+T)
+- `Ctrl+Shift+W`: window capture (physical Win+Shift+W)
+- `Ctrl+Shift+F`: fullscreen capture (physical Win+Shift+F)
+- Scrolling and repeat capture: Shottr's menu
+- Turn off Shottr's own hotkeys in Shottr → Settings → Hotkeys, so no capture fires twice
 
-These are logical macOS shortcuts as seen by Hammerspoon after the keyboard modifier mappings in `home/features/darwin/keybindings/default.nix` have been applied. Logitech Options+ should send the shortcut shown in macOS, for example `Cmd+Shift+X` for the mouse down gesture, even if the physical keyboard has Control and Command remapped.
+These are logical macOS shortcuts as seen by Hammerspoon after the keyboard modifier mappings in `home/features/darwin/keybindings/default.nix` have been applied. Logitech Options+ should send the shortcut shown in macOS, for example `Ctrl+Shift+S` for the mouse down gesture, even if the physical keyboard has Control and Command remapped.
 
 Configuration lives in:
 - `home/features/darwin/keybindings/hammerspoon/config/ScreenshotShortcuts.lua`: Shottr URL bindings
@@ -766,6 +767,7 @@ hs -c 'for _, h in ipairs(hs.hotkey.getHotkeys()) do if h.msg and string.match(h
 
 **Linux (Hyprland):**
 - `Print`: area capture to clipboard
+- `Super+Shift+S`: area capture to clipboard (same key as macOS and Windows)
 - `Shift+Print`: area capture to Swappy for annotation
 - `Super+Print`: area capture saved to `~/Pictures`
 

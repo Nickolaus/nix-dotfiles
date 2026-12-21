@@ -191,7 +191,7 @@ lib.mkIf pkgs.stdenv.hostPlatform.isLinux {
 
         # Special workspace (scratchpad)
         "$mod, S, togglespecialworkspace, magic"
-        "$mod SHIFT, S, movetoworkspace, special:magic"
+        "$mod ALT, S, movetoworkspace, special:magic"
 
         # Scroll through workspaces
         "$mod, mouse_down, workspace, e+1"
@@ -199,6 +199,8 @@ lib.mkIf pkgs.stdenv.hostPlatform.isLinux {
 
         # Screenshots
         ", Print, exec, grim -g \"$(slurp)\" - | wl-copy"
+        # Super+Shift+S: area capture to the clipboard, as on Windows and macOS.
+        "$mod SHIFT, S, exec, grim -g \"$(slurp)\" - | wl-copy"
         "SHIFT, Print, exec, grim -g \"$(slurp)\" - | swappy -f -"
         "$mod, Print, exec, grim -g \"$(slurp)\" ~/Pictures/screenshot-$(date +%Y%m%d-%H%M%S).png"
 

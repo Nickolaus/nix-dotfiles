@@ -6,13 +6,17 @@ local function shottr(path)
     end
 end
 
+-- Win+Shift+<key>, as on Windows (Win+Shift+S Snipping Tool, Win+Shift+T
+-- PowerToys Text Extractor). macOS Control is the physical Win key after the
+-- modifier remap (home/features/darwin/keybindings/default.nix): option on Mac
+-- keyboards. Physical Ctrl+Shift+<key> stays with the apps (VS Code's
+-- Ctrl+Shift+X Extensions, terminal copy mode). Scrolling and repeat capture
+-- live in Shottr's menu.
 local bindings = {
-    { { "cmd", "shift" }, "x", "grab/area", "Shottr area capture" },
-    { { "cmd", "ctrl", "shift" }, "x", "grab/fullscreen", "Shottr fullscreen capture" },
-    { { "cmd", "ctrl", "shift" }, "w", "grab/window", "Shottr window capture" },
-    { { "cmd", "ctrl", "shift" }, "s", "grab/scrolling", "Shottr scrolling capture" },
-    { { "cmd", "ctrl", "shift" }, "r", "grab/repeat", "Shottr repeat area capture" },
-    { { "cmd", "ctrl", "shift" }, "o", "ocr", "Shottr OCR" },
+    { { "ctrl", "shift" }, "s", "grab/area", "Shottr area capture" },
+    { { "ctrl", "shift" }, "t", "ocr", "Shottr OCR" },
+    { { "ctrl", "shift" }, "w", "grab/window", "Shottr window capture" },
+    { { "ctrl", "shift" }, "f", "grab/fullscreen", "Shottr fullscreen capture" },
 }
 
 function ScreenshotShortcuts.start()
