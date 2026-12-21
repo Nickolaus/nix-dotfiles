@@ -2,7 +2,6 @@
 let
   aiAgentsLib = import ../../../hosts/shared/ai-agents-lib.nix { inherit lib pkgs; };
   aiCfg = if osConfig ? aiAgents then osConfig.aiAgents else null;
-  claudeConfigDirs = aiAgentsLib.claudeConfigDirsFor aiCfg;
   catalogEnabled = aiCfg != null && aiCfg.enable && aiCfg.catalog.enable;
   enabledTargets =
     if catalogEnabled then
@@ -20,7 +19,7 @@ let
             echo "  missing $path  (home-manager switch installs it)"
           fi
         '')
-        (aiAgentsLib.renderedSkillPathsFor claudeConfigDirs enabledTargets "graphify-auto" aiCfg.catalog.skills.graphify-auto)
+        (aiAgentsLib.renderedSkillPathsFor enabledTargets "graphify-auto" aiCfg.catalog.skills.graphify-auto)
     else
       ''
         echo "  missing aiAgents.catalog.skills.graphify-auto"
@@ -48,29 +47,26 @@ let
   # file that graphify always writes relative to cwd, with no global-home equivalent --
   # so it only makes sense at project scope (graphify-onboard, below). "agents" is the
   # cross-framework Agent-Skills spec location (~/.agents/skills/), which Vibe, OpenCode
-  # and pi read directly (see hosts/shared/ai-agents-lib.nix `skillTargetDirs`) -- so it
+  # and pi read directly (see hosts/shared/ai-agents-lib.nix `skillTargetDir`) -- so it
   # covers them too even though upstream has no dedicated platform for them.
   globalPlatforms = [ "claude" "codex" "agents" ];
   upstreamGlobalPlatforms = [ "codex" "agents" ];
-  userSkillPaths = {
-    claude = map (dir: "${dir}/skills/graphify/SKILL.md") claudeConfigDirs;
-    codex = [ ".codex/skills/graphify/SKILL.md" ];
-    agents = [ ".agents/skills/graphify/SKILL.md" ];
+  userSkillPath = {
+    claude = ".claude/skills/graphify/SKILL.md";
+    codex = ".codex/skills/graphify/SKILL.md";
+    agents = ".agents/skills/graphify/SKILL.md";
   };
-  # Copied into every Claude Code config directory (aiAgents.targets.claude.configDirs).
   syncClaudeGraphifySkill = ''
     sync_claude_graphify_skill() {
       local source_dir="$HOME/.agents/skills/graphify"
-      local target_dir
+      local target_dir="$HOME/.claude/skills/graphify"
 
       if [ ! -f "$source_dir/SKILL.md" ]; then
         return 1
       fi
 
-      for target_dir in ${lib.concatMapStringsSep " " (dir: ''"$HOME/${dir}/skills/graphify"'') claudeConfigDirs}; do
-        ${pkgs.coreutils}/bin/mkdir -p "$target_dir"
-        ${pkgs.coreutils}/bin/cp -R "$source_dir/." "$target_dir/"
-      done
+      ${pkgs.coreutils}/bin/mkdir -p "$target_dir"
+      ${pkgs.coreutils}/bin/cp -R "$source_dir/." "$target_dir/"
     }
   '';
   # All platforms this machine onboards for a *project*-scope, shipped-with-the-repo
@@ -179,7 +175,7 @@ in
   home.activation.ensureGraphifyInstalled = lib.hm.dag.entryAfter [ "writeBoundary" ] (runOnChange {
     name = "graphify-install";
     runtimeKey = ''ls -d "$(${uv} tool dir)"/graphifyy/lib/python*/site-packages/graphifyy-*.dist-info'';
-    check = ''[ -x "$(${uv} tool dir --bin 2>/dev/null)/graphify" ]${lib.concatMapStrings (dir: '' && [ -e "$HOME/${dir}/skills/graphify/SKILL.md" ]'') claudeConfigDirs}'';
+    check = ''[ -x "$(${uv} tool dir --bin 2>/dev/null)/graphify" ] && [ -e "$HOME/.claude/skills/graphify/SKILL.md" ]'';
     script = ''
       ${uv} tool install ${lib.escapeShellArg graphifyFrom} >/dev/null 2>&1 \
         || echo "Warning: failed to install graphify (uv tool install ${graphifyFrom})" >&2
@@ -217,14 +213,14 @@ in
       echo
       echo "User-scope skill installs (re-derived whenever the installed package changes,"
       echo "always in sync -- nothing to update by hand):"
-      ${lib.concatMapStringsSep "\n" (path: ''
-        path="$HOME/${path}"
+      ${lib.concatMapStringsSep "\n" (p: ''
+        path="$HOME/${userSkillPath.${p}}"
         if [ -f "$path" ]; then
           echo "  ok      $path"
         else
           echo "  missing $path  (home-manager switch installs it)"
         fi
-      '') (lib.concatMap (p: userSkillPaths.${p}) globalPlatforms)}
+      '') globalPlatforms}
       echo "  n/a     cursor has no global scope -- its .cursor/rules/graphify.mdc is always"
       echo "          project-relative, see graphify-onboard"
       echo
@@ -257,7 +253,7 @@ in
         graphify ${mkArgsShell [ ] p} || echo "  warning: '${p}' install failed" >&2
       '') upstreamGlobalPlatforms}
       ${syncClaudeGraphifySkill}
-      echo "  sync ~/.agents/skills/graphify -> ${lib.concatMapStringsSep ", " (dir: "~/${dir}/skills/graphify") claudeConfigDirs}"
+      echo "  sync ~/.agents/skills/graphify -> ~/.claude/skills/graphify"
       sync_claude_graphify_skill || echo "  warning: claude skill mirror failed" >&2
     '')
 

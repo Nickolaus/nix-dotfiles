@@ -1,4 +1,4 @@
-{ config, lib, osConfig ? { }, pkgs, ... }:
+{ config, lib, pkgs, ... }:
 let
   inherit (lib) escapeShellArg mkOption types;
 
@@ -6,8 +6,7 @@ let
 
   cfg = config.rtk;
 
-  claudeConfigDirs = aiAgentsLib.claudeConfigDirsFor (osConfig.aiAgents or null);
-  claudeSettingsFileFor = dir: "${config.home.homeDirectory}/${dir}/settings.json";
+  claudeSettingsFile = "${config.home.homeDirectory}/.claude/settings.json";
   cursorHooksFile = "${config.home.homeDirectory}/.cursor/hooks.json";
   rtkConfigDir =
     if pkgs.stdenv.hostPlatform.isDarwin then
@@ -162,9 +161,8 @@ in
         Install rtk's PreToolUse hook into Claude Code (transparent command
         compression, via `rtk init --global --auto-patch --hook-only`).
         Self-cleaning: this activation script always runs, and disabling this
-        removes exactly rtk's own `hooks.PreToolUse` entry from settings.json
-        in every Claude config directory (aiAgents.targets.claude.configDirs),
-        leaving every other entry (Orca's, caveman's,
+        removes exactly rtk's own `hooks.PreToolUse` entry from
+        ~/.claude/settings.json, leaving every other entry (Orca's, caveman's,
         anything else) untouched. `--hook-only` is required, not optional: a
         plain `rtk init --auto-patch` also tries to append to ~/.claude/CLAUDE.md
         and ~/.claude/RTK.md, both of which are Nix-managed read-only symlinks
@@ -213,15 +211,14 @@ in
         echo "RTK tee:    ${rtkTeeDir}"
         echo
 
-        for settings in ${lib.concatMapStringsSep " " (dir: escapeShellArg (claudeSettingsFileFor dir)) claudeConfigDirs}; do
-          if [ -f "$settings" ] && ${pkgs.jq}/bin/jq -e \
-              '.hooks.PreToolUse[]?.hooks[]? | select(.command == "rtk hook claude")' \
-              "$settings" >/dev/null 2>&1; then
-            echo "Claude Code hook: installed (rtk hook claude, in $settings)"
-          else
-            echo "Claude Code hook: not installed in $settings (rtk.claudeHook.enable is currently false, or Claude Code isn't installed yet)"
-          fi
-        done
+        settings=${lib.escapeShellArg claudeSettingsFile}
+        if [ -f "$settings" ] && ${pkgs.jq}/bin/jq -e \
+            '.hooks.PreToolUse[]?.hooks[]? | select(.command == "rtk hook claude")' \
+            "$settings" >/dev/null 2>&1; then
+          echo "Claude Code hook: installed (rtk hook claude, in $settings)"
+        else
+          echo "Claude Code hook: not installed (rtk.claudeHook.enable is currently false, or Claude Code isn't installed yet)"
+        fi
         echo
 
         cursor_hooks=${lib.escapeShellArg cursorHooksFile}
@@ -347,25 +344,19 @@ PY
       fi
     '';
 
-    # One run per Claude Code config directory; `rtk init` honors CLAUDE_CONFIG_DIR.
     home.activation.rtkClaudeHook = lib.hm.dag.entryAfter [ "writeBoundary" ] ''
       PATH="${perUserSystemProfileBin}:$PATH"
       if command -v claude >/dev/null 2>&1; then
-        ${lib.concatMapStrings (dir: ''
-          (
-            ${aiAgentsLib.claudeConfigDirEnv dir}
-            ${if cfg.claudeHook.enable then ''
-              ${pkgs.rtk}/bin/rtk init --global --auto-patch --hook-only || true
-            '' else
-              aiAgentsLib.mkJsonArrayEntryRemoval {
-                configPath = claudeSettingsFileFor dir;
-                arrayPath = ".hooks.PreToolUse";
-                predicate = ''.hooks[0].command != "rtk hook claude"'';
-                invalidJsonWarning = "warning: ${claudeSettingsFileFor dir} is not valid JSON; skipping rtk Claude hook removal";
-              }
-            }
-          )
-        '') claudeConfigDirs}
+        ${if cfg.claudeHook.enable then ''
+          ${pkgs.rtk}/bin/rtk init --global --auto-patch --hook-only || true
+        '' else
+          aiAgentsLib.mkJsonArrayEntryRemoval {
+            configPath = claudeSettingsFile;
+            arrayPath = ".hooks.PreToolUse";
+            predicate = ''.hooks[0].command != "rtk hook claude"'';
+            invalidJsonWarning = "warning: ${claudeSettingsFile} is not valid JSON; skipping rtk Claude hook removal";
+          }
+        }
       fi
     '';
 

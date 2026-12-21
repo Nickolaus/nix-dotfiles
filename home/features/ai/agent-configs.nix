@@ -10,10 +10,6 @@ let
     else
       null;
 
-  claudeEnabled = aiCfg != null && aiCfg.enable && aiCfg.targets.claude.enable;
-  # One per claude.ai account; see aiAgents.targets.claude.configDirs.
-  claudeConfigDirs = aiAgentsLib.claudeConfigDirsFor aiCfg;
-
   cursorEnvRef = name: "\${env:${name}}";
   enabledMcpServers =
     if aiCfg != null then
@@ -132,7 +128,7 @@ let
 in
 {
   home.file =
-    # `settings.json` in a Claude config directory is never written wholesale: only the keys in
+    # `.claude/settings.json` is never written wholesale: only the keys in
     # claudeUserSettings are merged in (mergeClaudeUserSettings below). Unlike Codex
     # (whose managed config only overrides `openai_base_url` for compression, never the
     # default provider's identity -- see hosts/shared/codex.nix), forcing
@@ -140,11 +136,11 @@ in
     # to Claude Code and silently disable a logged-in claude.ai subscription's
     # connectors, Remote Control, and subscription billing.
     #
-    # A Claude `settings.json` has no single owner: it's also written directly by
+    # `.claude/settings.json` has no single owner: it's also written directly by
     # third-party installers (e.g. an IDE's own Claude Code plugin/hook installer) and
     # by Claude Code's own CLI/settings persistence. Don't assume Nix controls any key
     # outside claudeUserSettings when debugging it.
-    lib.optionalAttrs claudeEnabled
+    lib.optionalAttrs (aiCfg != null && aiCfg.enable && aiCfg.targets.claude.enable)
       {
         ".claude/ai-agents-mcp.json".text = builtins.toJSON claudeMcpSettings;
       }
@@ -152,48 +148,26 @@ in
       ".cursor/mcp.json".text = builtins.toJSON cursorMcpSettings;
     };
 
-  # Merged into the `.claude.json` of every Claude config directory; a directory
-  # that has never been logged in to gets the file created, and Claude Code keeps
-  # the servers on first start.
   home.activation.mergeClaudeUserMcp =
-    lib.mkIf claudeEnabled
-      (lib.hm.dag.entryAfter [ "writeBoundary" ] (lib.concatMapStrings
-        (dir:
-          let configPath = aiAgentsLib.claudeJsonPath config.home.homeDirectory dir;
-          in aiAgentsLib.mkJsonMergeActivation {
-            inherit configPath;
-            jqArgName = "generated";
-            jqFilter = ".mcpServers = ($generated[0].mcpServers // {})";
-            valueFile = "${config.home.homeDirectory}/.claude/ai-agents-mcp.json";
-            invalidJsonWarning = "warning: ${configPath} is not valid JSON; skipping aiAgents MCP merge for Claude Code";
-          })
-        claudeConfigDirs));
+    lib.mkIf (aiCfg != null && aiCfg.enable && aiCfg.targets.claude.enable)
+      (lib.hm.dag.entryAfter [ "writeBoundary" ] (aiAgentsLib.mkJsonMergeActivation {
+        configPath = "${config.home.homeDirectory}/.claude.json";
+        jqArgName = "generated";
+        jqFilter = ".mcpServers = ($generated[0].mcpServers // {})";
+        valueFile = "${config.home.homeDirectory}/.claude/ai-agents-mcp.json";
+        invalidJsonWarning = "warning: ~/.claude.json is not valid JSON; skipping aiAgents MCP merge for Claude Code";
+      }));
 
-  # Recursive merge (`*`) into `settings.json` of every Claude config directory:
-  # declared keys win, every other key is kept.
+  # Recursive merge (`*`): declared keys win, every other key is kept.
   home.activation.mergeClaudeUserSettings =
-    lib.mkIf claudeEnabled
-      (lib.hm.dag.entryAfter [ "writeBoundary" ] (lib.concatMapStrings
-        (dir:
-          let configPath = "${config.home.homeDirectory}/${dir}/settings.json";
-          in aiAgentsLib.mkJsonMergeActivation {
-            inherit configPath;
-            jqArgName = "declared";
-            jqFilter = ". * $declared[0]";
-            valueFile = "${claudeUserSettingsFile}";
-            invalidJsonWarning = "warning: ${configPath} is not valid JSON; skipping the declared Claude Code settings";
-          })
-        claudeConfigDirs));
-
-  # `claude-<account>` for every config directory after the default one. The
-  # variable is set per process, never session-wide, so plain `claude` and the
-  # IDE extensions keep the default account.
-  home.packages = lib.optionals claudeEnabled (map
-    (dir: pkgs.writeShellScriptBin (aiAgentsLib.claudeWrapperName dir) ''
-      export CLAUDE_CONFIG_DIR="$HOME/${dir}"
-      exec claude "$@"
-    '')
-    (lib.tail claudeConfigDirs));
+    lib.mkIf (aiCfg != null && aiCfg.enable && aiCfg.targets.claude.enable)
+      (lib.hm.dag.entryAfter [ "writeBoundary" ] (aiAgentsLib.mkJsonMergeActivation {
+        configPath = "${config.home.homeDirectory}/.claude/settings.json";
+        jqArgName = "declared";
+        jqFilter = ". * $declared[0]";
+        valueFile = "${claudeUserSettingsFile}";
+        invalidJsonWarning = "warning: ~/.claude/settings.json is not valid JSON; skipping the declared Claude Code settings";
+      }));
 
   home.activation.mergeCursorCliSettings =
     lib.mkIf (aiCfg != null && aiCfg.enable && aiCfg.targets.cursor.enable)

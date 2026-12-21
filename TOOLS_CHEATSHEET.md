@@ -344,22 +344,8 @@ llm-smoke commit
 - Codex shared defaults are rendered to `/etc/codex/managed_config.toml`
 - Codex keeps `~/.codex/config.toml` user-owned for trust state and project config layering
 - Cursor global MCP config is managed at `~/.cursor/mcp.json`
-- Claude Code settings: declared keys are merged into `~/.claude/settings.json`
+- Claude Code settings are managed at `~/.claude/settings.json`
 - Claude Code global MCPs are merged into the top-level `mcpServers` section of `~/.claude.json`
-
-#### Second Claude Code account
-`aiAgents.targets.claude.configDirs` lists one Claude Code config directory per
-claude.ai account (`CLAUDE_CONFIG_DIR`). zoidberg uses `[ ".claude" ".claude-personal" ]`:
-
-```bash
-claude                      # work account, ~/.claude (also the IDE extensions)
-claude-personal             # personal account, ~/.claude-personal
-claude-personal auth login  # one-time login for the personal account
-```
-
-Every directory gets the shared `CLAUDE.md`, catalog skills, caveman and rtk hooks,
-the declared `settings.json` keys and the global MCPs (in its own `.claude.json`).
-Login, history, projects, plugins and all other settings stay per account.
 - Project-specific MCPs should remain project-local:
   - Codex: `.codex/config.toml`
   - Cursor: `.cursor/mcp.json`
@@ -529,7 +515,7 @@ Claude Code is not routed through Headroom: forcing `ANTHROPIC_BASE_URL` globall
 - **Codex and Vibe's default routing is fully declarative, no wrapper needed** — both tools' own native base-URL override mechanisms point at a proxy unconditionally for compression, so the plain `codex`/`vibe` commands are compressed automatically with no auth-model change. **Claude Code is not routed** — its config schema has no concept of multiple named providers, so switching providers always means different `ANTHROPIC_*` values at launch, and doing that globally breaks claude.ai subscription auth (see the routing table above).
   - **Codex** already defaulted to real OpenAI (ChatGPT sign-in or API key). The shared proxy's `OPENAI_TARGET_API_URL` is deliberately left untouched (real OpenAI), so Codex's destination and auth are unchanged — just compressed.
   - **Vibe** already defaulted to real Mistral Cloud (`https://api.mistral.ai`) via its `mistral` provider, `api_key_env_var = "MISTRAL_API_KEY"`. Unlike Claude/Codex, Vibe has no config-file/env-var base-URL override — it only ever reads `~/.vibe/config.toml`, which also holds live, interactively-edited user state (model choice, `default_agent`, tool permissions, `/mcp add`-created servers). So the *same* `tomlkit` merge pass that already handles `mcp_servers` (`home/features/ai/vibe.nix`) also rewrites the "mistral" provider's `api_base` to the dedicated Vibe proxy — but only while that field is still holding a value we recognise (the direct Mistral default, or our own proxy URL already); a value you've customized to something else yourself is left alone. End-to-end forwarding to the real Mistral API (route + auth passthrough) was live-verified with a real HTTP request before enabling this by default.
-- **`.claude/settings.json` has no single owner.** Nix merges only its declared keys (see `home/features/ai/agent-configs.nix`); it is also written directly by third-party installers (e.g. an IDE's own Claude Code plugin/hook installer) and by Claude Code's own CLI/settings persistence — don't assume Nix controls its contents when debugging it.
+- **`.claude/settings.json` has no single owner.** Not Nix-managed (see `home/features/ai/agent-configs.nix`), and also written directly by third-party installers (e.g. an IDE's own Claude Code plugin/hook installer) and by Claude Code's own CLI/settings persistence — don't assume Nix controls its contents when debugging it.
 - **Opting out of default routing**: `headroom-pause` stops every registered proxy; `headroom-pause <name>` (e.g. `headroom-pause vibe`) stops just one — the same, single mechanism for all tools, no per-tool escape-hatch commands. Since Codex/Vibe point at their proxies unconditionally, whichever instance you stop will fail to connect until `headroom-resume [name]` (or a rebuild that removes the routing); `claude` is unaffected.
 - Proxy state/logs live at `~/.local/state/headroom/` (`headroom-proxy-<name>.log` per registered instance, e.g. `headroom-proxy-shared.log`, `headroom-proxy-vibe.log`, holding stdout and stderr of the current run; the previous run is kept as `.log.1`); the proxy itself persists savings stats and a size-rotated copy of its log (`logs/proxy-<port>.log`) at `~/.headroom/`.
 

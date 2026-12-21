@@ -444,9 +444,8 @@ oco-claude            # Auto-loads Claude key from encrypted secrets
   - Codex shared defaults: `/etc/codex/managed_config.toml`
   - Codex user state and trust: `~/.codex/config.toml`
   - Cursor global MCP config: `~/.cursor/mcp.json`
-  - Claude Code settings: declared keys are merged into `~/.claude/settings.json`
+  - Claude Code settings: `~/.claude/settings.json`
   - Claude Code global MCPs are merged into the top-level `mcpServers` section of `~/.claude.json`
-  - A second Claude Code account (`aiAgents.targets.claude.configDirs`, zoidberg: `~/.claude-personal`, started with `claude-personal`) gets the same instructions, skills, hooks, declared settings and MCPs; its MCPs go to `~/.claude-personal/.claude.json`
   - Vibe's `mcp_servers` array is merged (format-preserving, via `tomlkit`) into `~/.vibe/config.toml`, leaving the rest of that file (model choice, agent prefs, any manually `/mcp add`-ed servers) untouched
   - OpenCode's MCP servers are rendered into OpenCode's *system* config layer (`/etc/opencode/opencode.json` on NixOS, `/Library/Application Support/opencode/opencode.json` on macOS), the one layer a user or project config cannot override — the same ownership model as Codex's managed config. `~/.config/opencode/opencode.json` is never written by Nix (yours, and `opencode mcp add`'s). Needs OpenCode 2 (the `mcp.servers` layout); evaluation stops with a message on an older nixpkgs. Run `opencode-status`
   - Pi's `mcpServers` object is merged into `~/.pi/agent/mcp.json` (`jq`, sidecar-tracked so a server removed from `targets` is removed again), replacing exactly the Nix-managed entries; pi's own `enabled`/`exposure` toggles on them and anything you added with `pi mcp add` survive a rebuild. Run `pi-status`
