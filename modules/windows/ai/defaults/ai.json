@@ -1,0 +1,7 @@
+{
+  "_comment": "Deploy policy for the Nix-built Windows AI bundle. What the bundle contains (targets, skills, MCP servers) is decided in Nix (aiAgents.windows.*); this file only says how to deploy it. requireBundle: a missing bundle is a FAIL instead of a SKIP. collision: what -Fix does with an unmanaged path at a managed name, 'warn' (leave it, report) or 'quarantine' (move it to quarantine, then deploy). skipTargets: bundled clients this machine does not deploy (their owned files are pruned to quarantine). claudeMcp: register the bundle's Claude Code MCP servers in user scope through the claude CLI (off by default: it changes ~/.claude.json through Claude Code itself; turning it off again removes exactly what it registered).",
+  "requireBundle": false,
+  "collision": "warn",
+  "skipTargets": [],
+  "claudeMcp": false
+}

@@ -5,8 +5,11 @@
         pwsh -NoProfile -File modules\windows\tests\Invoke-WindowsTests.ps1
 .DESCRIPTION
     Works on temporary copies of the modules and a test host config, a temporary state folder and a
-    throwaway key under HKCU:\Software\nix-dotfiles-test-*. Never touches the installed copy, the
-    scheduled task, the Start menu or real settings. Exit code = number of failed assertions.
+    throwaway key under HKCU:\Software\nix-dotfiles-test-*. The AI deployer runs against a temporary
+    profile root and bundle (NIX_DOTFILES_WINDOWS_AI_HOME / _AI_BUNDLE) and a fake claude CLI
+    compiled into the temporary folder (NIX_DOTFILES_WINDOWS_AI_CLAUDE). Never touches the installed
+    copy, the scheduled task, the Start menu, the real profile, Claude Code's MCP servers or real
+    settings. Exit code = number of failed assertions.
 #>
 [CmdletBinding()]
 param()
@@ -23,7 +26,20 @@ $tmp = Join-Path ([IO.Path]::GetTempPath()) ("nix-dotfiles-test-" + [guid]::NewG
 $regKey = "HKCU:\Software\nix-dotfiles-test-$PID"
 $savedHost = $env:NIX_DOTFILES_WINDOWS_HOST
 $savedState = $env:NIX_DOTFILES_WINDOWS_STATE
+$aiEnvNames = 'NIX_DOTFILES_WINDOWS_AI_HOME', 'NIX_DOTFILES_WINDOWS_AI_BUNDLE', 'NIX_DOTFILES_WINDOWS_AI_CLAUDE', 'NIX_DOTFILES_WINDOWS_AI_CLAUDE_PROCESS', 'FAKE_CLAUDE_DB'
+$savedAiEnv = @{}
+foreach ($n in $aiEnvNames) { $savedAiEnv[$n] = [Environment]::GetEnvironmentVariable($n) }
 try {
+    # The AI deployer must never see the real profile, bundle or claude CLI, also in the runner's
+    # child processes below: point everything at the temporary folder first.
+    $aiHome = Join-Path $tmp 'aihome'
+    $aiBundle = Join-Path $tmp 'aibundle'
+    $fakeDb = Join-Path $tmp 'fakeclaude'
+    $env:NIX_DOTFILES_WINDOWS_AI_HOME = $aiHome
+    $env:NIX_DOTFILES_WINDOWS_AI_BUNDLE = $aiBundle
+    $env:NIX_DOTFILES_WINDOWS_AI_CLAUDE = Join-Path $tmp 'fake-claude.exe'
+    $env:NIX_DOTFILES_WINDOWS_AI_CLAUDE_PROCESS = "no-such-process-$PID"
+    $env:FAKE_CLAUDE_DB = $fakeDb
     # Layout as in the repository: <tmp>\modules\windows, <tmp>\hosts\testhost\windows
     New-Item -ItemType Directory -Path (Join-Path $tmp 'modules'), (Join-Path $tmp 'hosts\testhost') -Force | Out-Null
     robocopy (Join-Path $repoRoot 'modules\windows') (Join-Path $tmp 'modules\windows') /E /XD tests /NFL /NDL /NJH /NJS /NP | Out-Null
@@ -181,6 +197,195 @@ try {
     Remove-Item (Join-Path (Join-Path $tmp 'modules') 'install.json')
     Assert-That 'host: corrupt install.json falls back' ($hn -eq $env:COMPUTERNAME.ToLowerInvariant()) $hn
 
+    # --- AI bundle deployer: temporary profile and bundle, fake claude CLI
+    Import-Module (Join-Path $mods 'ai\Ai.psm1') -Force
+    $aiState = Join-Path $env:NIX_DOTFILES_WINDOWS_STATE 'ai\state.json'
+    $aiHostJson = Join-Path $hostCfg 'ai\ai.json'
+    $utf8 = New-Object System.Text.UTF8Encoding $false
+    function Set-TestAiPolicy([string]$Json) { New-Item -ItemType Directory -Force -Path (Split-Path -Parent $aiHostJson) | Out-Null; Set-Content $aiHostJson $Json -Encoding UTF8 }
+    function Get-TestCheck($Results, [string]$Name) { @($Results | Where-Object Check -eq $Name)[0] }
+    function Get-TestQuarantined([string]$Rel) { @(Get-ChildItem -LiteralPath (Join-Path $env:NIX_DOTFILES_WINDOWS_STATE 'quarantine') -Recurse -Force -ErrorAction SilentlyContinue | Where-Object { $_.FullName -like "*\ai\$Rel*" }) }
+    function New-TestBundle([System.Collections.IDictionary]$Files, [System.Collections.IDictionary]$Targets, [System.Collections.IDictionary]$Mcp = @{}) {
+        # Same layout as home/features/ai/windows-bundle.nix; read-only files, as from the Nix store.
+        if (Test-Path -LiteralPath $aiBundle) { Remove-Item -LiteralPath $aiBundle -Recurse -Force }
+        foreach ($k in $Files.Keys) {
+            $p = Join-Path $aiBundle ('home\' + ($k -replace '/', '\'))
+            New-Item -ItemType Directory -Force -Path (Split-Path -Parent $p) | Out-Null
+            [IO.File]::WriteAllText($p, $Files[$k], $utf8)
+        }
+        foreach ($k in $Mcp.Keys) {
+            New-Item -ItemType Directory -Force -Path (Join-Path $aiBundle 'claude\mcp') | Out-Null
+            [IO.File]::WriteAllText((Join-Path $aiBundle "claude\mcp\$k.json"), $Mcp[$k], $utf8)
+        }
+        $m = [ordered]@{ schemaVersion = 1; host = 'testhost'; repoRev = 'abc1234'; targets = $Targets }
+        [IO.File]::WriteAllText((Join-Path $aiBundle 'manifest.json'), ($m | ConvertTo-Json -Depth 5), $utf8)
+        Get-ChildItem -LiteralPath $aiBundle -Recurse -File | ForEach-Object { $_.IsReadOnly = $true }
+    }
+    $nonAscii = "# Rules`n" + [string][char]0xE9 + " caf" + [char]0xE9 + "`nlast line`n"
+    $v1Files = [ordered]@{
+        '.claude/CLAUDE.md' = $nonAscii; '.codex/AGENTS.md' = $nonAscii
+        '.claude/skills/alpha/SKILL.md' = "---`nname: alpha`n---`n"; '.claude/skills/alpha/ref/a.md' = "ref`n"
+        '.claude/skills/orca-cli/SKILL.md' = "bundle orca`n"; '.claude/skills/taken/SKILL.md' = "bundle taken`n"
+        '.agents/skills/alpha/SKILL.md' = "---`nname: alpha`n---`n"
+    }
+    $v1Targets = [ordered]@{
+        claude = [ordered]@{ roots = @('.claude/CLAUDE.md', '.claude/skills/alpha', '.claude/skills/orca-cli', '.claude/skills/taken'); mcpServers = @() }
+        codex  = [ordered]@{ roots = @('.codex/AGENTS.md', '.agents/skills/alpha'); mcpServers = @() }
+    }
+    New-TestBundle $v1Files $v1Targets
+    # Pre-existing profile: an Orca-style junction, an unmanaged skill, user-owned config files.
+    New-Item -ItemType Directory -Force -Path (Join-Path $aiHome '.agents\skills\orca-real'), (Join-Path $aiHome '.claude\skills\taken'), (Join-Path $aiHome '.codex') | Out-Null
+    Set-Content (Join-Path $aiHome '.agents\skills\orca-real\SKILL.md') 'orca' -Encoding ASCII
+    cmd /c mklink /J (Join-Path $aiHome '.claude\skills\orca-cli') (Join-Path $aiHome '.agents\skills\orca-real') | Out-Null
+    Set-Content (Join-Path $aiHome '.claude\skills\taken\SKILL.md') 'mine' -Encoding ASCII
+    Set-Content (Join-Path $aiHome '.claude\settings.json') '{"hooks":{}}' -Encoding ASCII
+    Set-Content (Join-Path $aiHome '.codex\config.toml') 'model = "x"' -Encoding ASCII
+    $userFiles = @('.claude\settings.json', '.codex\config.toml', '.agents\skills\orca-real\SKILL.md', '.claude\skills\taken\SKILL.md')
+    $userHash = { @($userFiles | ForEach-Object { (Get-FileHash -LiteralPath (Join-Path $aiHome $_)).Hash }) -join ',' }
+    $userBefore = & $userHash
+
+    $h = @(Get-AiHealth)
+    $files = Get-TestCheck $h 'ai-files'
+    Assert-That 'ai: dry run reports missing roots, writes nothing' ($files.Level -eq 'FAIL' -and @($files.Items) -contains '.claude\CLAUDE.md: missing (1 file(s))' -and -not (Test-Path (Join-Path $aiHome '.claude\CLAUDE.md')) -and -not (Test-Path $aiState)) ($files.Items -join ' | ')
+    $col = Get-TestCheck $h 'ai-collision'
+    Assert-That 'ai: junction and unmanaged dir are collisions' ($col.Level -eq 'WARN' -and $col.Count -eq 2) ($col.Items -join ' | ')
+    Assert-That 'ai: claude mcp off by default' ((Get-TestCheck $h 'ai-claude-mcp').Level -eq 'SKIP') ''
+
+    $h = @(Get-AiHealth -Fix)
+    $files = Get-TestCheck $h 'ai-files'
+    $claudeMd = Join-Path $aiHome '.claude\CLAUDE.md'
+    $same = [Convert]::ToBase64String([IO.File]::ReadAllBytes($claudeMd)) -eq [Convert]::ToBase64String($utf8.GetBytes($nonAscii))
+    Assert-That 'ai: -Fix deploys byte-exact (UTF-8, LF, no BOM), writable' ($files.Level -eq 'FIXED' -and $same -and -not (Get-Item $claudeMd).IsReadOnly) "level=$($files.Level) same=$same"
+    $st = Get-Content $aiState -Raw -Encoding UTF8 | ConvertFrom-Json
+    $stateBytes = [IO.File]::ReadAllBytes($aiState)
+    Assert-That 'ai: state lists the owned roots only, without BOM' (@($st.roots).Count -eq 4 -and @($st.roots) -notcontains '.claude\skills\taken' -and $stateBytes[0] -ne 0xEF) (@($st.roots) -join ',')
+    $junction = Get-Item -LiteralPath (Join-Path $aiHome '.claude\skills\orca-cli') -Force
+    Assert-That 'ai: junction, unmanaged dir and user files untouched' ("$($junction.LinkType)" -eq 'Junction' -and (& $userHash) -eq $userBefore) "link=$($junction.LinkType)"
+
+    $h = @(Get-AiHealth -Fix)
+    $files = Get-TestCheck $h 'ai-files'
+    Assert-That 'ai: second -Fix changes nothing' ($files.Level -eq 'PASS' -and $files.Fixed -eq 0) "$($files.Level) fixed=$($files.Fixed)"
+
+    # Drift: an edited managed file is restored and the edit kept in quarantine; a file the user
+    # added inside a managed directory is reported, never touched.
+    $alphaSkill = Join-Path $aiHome '.claude\skills\alpha\SKILL.md'
+    Set-Content $alphaSkill 'edited' -Encoding ASCII
+    Set-Content (Join-Path $aiHome '.claude\skills\alpha\user.txt') 'note' -Encoding ASCII
+    $h = @(Get-AiHealth)
+    Assert-That 'ai: drift and unmanaged extra file detected' ((Get-TestCheck $h 'ai-files').Items -contains '.claude\skills\alpha\SKILL.md: differs from the bundle' -and @((Get-TestCheck $h 'ai-collision').Items | Where-Object { $_ -like '*alpha\user.txt*' }).Count -eq 1) ((Get-TestCheck $h 'ai-files').Items -join ' | ')
+    $h = @(Get-AiHealth -Fix)
+    $q = @(Get-TestQuarantined '.claude\skills\alpha\SKILL.md')
+    Assert-That 'ai: -Fix restores, previous version quarantined, extra file kept' ((Get-Content $alphaSkill -Raw) -like '*name: alpha*' -and $q.Count -eq 1 -and (Get-Content $q[0].FullName -Raw) -like 'edited*' -and (Test-Path (Join-Path $aiHome '.claude\skills\alpha\user.txt'))) "quarantined=$($q.Count)"
+
+    # Prune: a file and a whole root leave the bundle.
+    $v2Files = [ordered]@{}; foreach ($k in $v1Files.Keys) { if ($k -notin @('.claude/skills/alpha/ref/a.md', '.agents/skills/alpha/SKILL.md')) { $v2Files[$k] = $v1Files[$k] } }
+    $v2Targets = [ordered]@{
+        claude = $v1Targets.claude
+        codex  = [ordered]@{ roots = @('.codex/AGENTS.md'); mcpServers = @() }
+    }
+    New-TestBundle $v2Files $v2Targets
+    $h = @(Get-AiHealth)
+    Assert-That 'ai: pruning is reported before -Fix' (@((Get-TestCheck $h 'ai-files').Items) -contains '.agents\skills\alpha: no longer in the bundle' -and @((Get-TestCheck $h 'ai-files').Items) -contains '.claude\skills\alpha\ref\a.md: no longer in the bundle') ((Get-TestCheck $h 'ai-files').Items -join ' | ')
+    $null = Get-AiHealth -Fix
+    Assert-That 'ai: -Fix prunes to quarantine, never deletes' (-not (Test-Path (Join-Path $aiHome '.agents\skills\alpha')) -and -not (Test-Path (Join-Path $aiHome '.claude\skills\alpha\ref\a.md')) -and @(Get-TestQuarantined '.agents\skills\alpha').Count -ge 1 -and @(Get-TestQuarantined '.claude\skills\alpha\ref\a.md').Count -ge 1) ''
+
+    Remove-Item -LiteralPath (Join-Path $aiHome '.claude\skills\alpha\user.txt')
+
+    # Deploy policy: skipped target pruned; lost state re-adopted; collision=quarantine.
+    Set-TestAiPolicy '{"skipTargets":["codex"]}'
+    $null = Get-AiHealth -Fix
+    Assert-That 'ai: skipTargets prunes that target, user config stays' (-not (Test-Path (Join-Path $aiHome '.codex\AGENTS.md')) -and (Test-Path (Join-Path $aiHome '.codex\config.toml'))) ''
+    Set-TestAiPolicy '{"_comment":"defaults only"}'
+    $null = Get-AiHealth -Fix
+    Remove-Item -LiteralPath $aiState
+    $h = @(Get-AiHealth -Fix)
+    $st = Get-Content $aiState -Raw -Encoding UTF8 | ConvertFrom-Json
+    Assert-That 'ai: identical content is adopted after the state was lost' ((Get-TestCheck $h 'ai-files').Fixed -eq 0 -and @($st.roots) -contains '.claude\CLAUDE.md' -and (Get-TestCheck $h 'ai-collision').Count -eq 2) "fixed=$((Get-TestCheck $h 'ai-files').Fixed) roots=$(@($st.roots) -join ',')"
+    Set-TestAiPolicy '{"collision":"quarantine"}'
+    $h = @(Get-AiHealth -Fix)
+    Assert-That 'ai: collision=quarantine replaces an unmanaged dir, never a junction' ((Get-Content (Join-Path $aiHome '.claude\skills\taken\SKILL.md') -Raw) -like 'bundle taken*' -and @(Get-TestQuarantined '.claude\skills\taken').Count -ge 1 -and "$((Get-Item -LiteralPath (Join-Path $aiHome '.claude\skills\orca-cli') -Force).LinkType)" -eq 'Junction' -and (Get-Content (Join-Path $aiHome '.agents\skills\orca-real\SKILL.md') -Raw) -like 'orca*') ''
+    Set-TestAiPolicy '{"collision":"bogus"}'
+    Assert-That 'ai: invalid policy fails' ((Get-TestCheck @(Get-AiHealth) 'ai-bundle').Level -eq 'FAIL') ''
+    Set-TestAiPolicy '{"_comment":"defaults only"}'
+
+    # Bundle checks: invalid manifest, missing bundle, stale revision.
+    $savedBundle = $env:NIX_DOTFILES_WINDOWS_AI_BUNDLE
+    New-TestBundle $v2Files ([ordered]@{ claude = [ordered]@{ roots = @('../escape'); mcpServers = @() } })
+    Assert-That 'ai: manifest root outside the profile fails' ((Get-TestCheck @(Get-AiHealth) 'ai-bundle').Level -eq 'FAIL') ''
+    $env:NIX_DOTFILES_WINDOWS_AI_BUNDLE = Join-Path $tmp 'no-bundle'
+    Assert-That 'ai: missing bundle with owned files fails' ((Get-TestCheck @(Get-AiHealth) 'ai-bundle').Level -eq 'FAIL') ''
+    $env:NIX_DOTFILES_WINDOWS_AI_BUNDLE = $savedBundle
+    New-TestBundle $v2Files $v2Targets
+    $installJson = Join-Path (Split-Path -Parent $mods) 'install.json'
+    Set-Content $installJson '{"hostName":"testhost","rev":"def5678"}' -Encoding UTF8
+    $stale1 = (Get-TestCheck @(Get-AiHealth) 'ai-bundle-stale').Level
+    Set-Content $installJson '{"hostName":"testhost","rev":"abc1234-dirty"}' -Encoding UTF8
+    $stale2 = (Get-TestCheck @(Get-AiHealth) 'ai-bundle-stale').Level
+    Remove-Item -LiteralPath $installJson
+    Assert-That 'ai: bundle from another revision warns' ($stale1 -eq 'WARN' -and $stale2 -eq 'PASS') "$stale1 $stale2"
+
+    # Claude MCP through a fake claude CLI (a real .exe, so quoting goes through CreateProcess).
+    Assert-That 'ai: native argument quoting' ((ConvertTo-AiNativeArg 'plain') -eq 'plain' -and (ConvertTo-AiNativeArg 'a b') -eq '"a b"' -and (ConvertTo-AiNativeArg '{"k":"v"}') -eq '"{\"k\":\"v\"}"' -and (ConvertTo-AiNativeArg 'C:\x y\') -eq '"C:\x y\\"' -and (ConvertTo-AiNativeArg '') -eq '""') ''
+    $fakeSrc = @'
+using System;
+using System.Collections.Generic;
+using System.IO;
+public static class FakeClaude {
+    public static int Main(string[] args) {
+        string db = Environment.GetEnvironmentVariable("FAKE_CLAUDE_DB");
+        File.AppendAllText(Path.Combine(db, "calls.log"), string.Join(" | ", args) + "\n");
+        if (args.Length < 3 || args[0] != "mcp") return 2;
+        List<string> pos = new List<string>();
+        for (int i = 2; i < args.Length; i++) { if (args[i] == "--scope") { i++; continue; } pos.Add(args[i]); }
+        string file = Path.Combine(db, pos[0] + ".json");
+        if (args[1] == "get") return File.Exists(file) ? 0 : 1;
+        if (args[1] == "remove") { if (!File.Exists(file)) return 1; File.Delete(file); return 0; }
+        if (args[1] == "add-json") { if (File.Exists(file)) return 1; File.WriteAllText(file, pos[1]); return 0; }
+        return 2;
+    }
+}
+'@
+    New-Item -ItemType Directory -Force -Path $fakeDb | Out-Null
+    $fakeCs = Join-Path $tmp 'FakeClaude.cs'
+    Set-Content $fakeCs $fakeSrc -Encoding ASCII
+    # Add-Type can emit a console exe only on Windows PowerShell 5.1, so compile there on both shells.
+    & (Join-Path $env:WINDIR 'System32\WindowsPowerShell\v1.0\powershell.exe') -NoProfile -NonInteractive -Command "Add-Type -Path '$fakeCs' -OutputAssembly '$($env:NIX_DOTFILES_WINDOWS_AI_CLAUDE)' -OutputType ConsoleApplication"
+    $global:LASTEXITCODE = 0
+    $mcpJson = '{"type":"stdio","command":"cmd","args":["/c","npx","-y","@x/y@1.0.0","C:\\dir with space\\"]}'
+    New-TestBundle $v2Files ([ordered]@{ claude = [ordered]@{ roots = $v2Targets.claude.roots; mcpServers = @('ctx', 'other') }; codex = $v2Targets.codex }) ([ordered]@{ ctx = $mcpJson; other = '{"type":"http","url":"https://example.invalid/mcp"}' })
+    [IO.File]::WriteAllText((Join-Path $fakeDb 'other.json'), 'user-added', $utf8)
+    Set-TestAiPolicy '{"claudeMcp":true}'
+    $h = @(Get-AiHealth)
+    Assert-That 'ai: claude mcp dry run lists additions, calls nothing' ((Get-TestCheck $h 'ai-claude-mcp').Count -eq 2 -and -not (Test-Path (Join-Path $fakeDb 'calls.log'))) ((Get-TestCheck $h 'ai-claude-mcp').Items -join ' | ')
+    $h = @(Get-AiHealth -Fix)
+    $reg = if (Test-Path (Join-Path $fakeDb 'ctx.json')) { [IO.File]::ReadAllText((Join-Path $fakeDb 'ctx.json')) } else { '' }
+    Assert-That 'ai: claude mcp add-json gets the exact JSON in user scope' ($reg -eq $mcpJson -and (Get-Content (Join-Path $fakeDb 'calls.log') -Raw) -like '*add-json | --scope | user | ctx | *') $reg
+    Assert-That 'ai: unmanaged server of the same name is a collision, untouched' (([IO.File]::ReadAllText((Join-Path $fakeDb 'other.json'))) -eq 'user-added' -and @((Get-TestCheck $h 'ai-collision').Items | Where-Object { $_ -like 'claude mcp other*' }).Count -eq 1) ((Get-TestCheck $h 'ai-collision').Items -join ' | ')
+    $h = @(Get-AiHealth -Fix)
+    Assert-That 'ai: claude mcp converged, the collision stays a warning' ((Get-TestCheck $h 'ai-claude-mcp').Level -eq 'PASS' -and (Get-TestCheck $h 'ai-collision').Level -eq 'WARN') ((Get-TestCheck $h 'ai-claude-mcp').Items -join ' | ')
+    Remove-Item -LiteralPath (Join-Path $fakeDb 'other.json')
+    $env:NIX_DOTFILES_WINDOWS_AI_CLAUDE_PROCESS = (Get-Process -Id $PID).ProcessName
+    $h = @(Get-AiHealth -Fix)
+    Assert-That 'ai: nothing registered while Claude Code runs' (-not (Test-Path (Join-Path $fakeDb 'other.json')) -and @((Get-TestCheck $h 'ai-collision').Items | Where-Object { $_ -like '*Claude Code is running*' }).Count -eq 1) ''
+    $env:NIX_DOTFILES_WINDOWS_AI_CLAUDE_PROCESS = "no-such-process-$PID"
+    $h = @(Get-AiHealth -Fix)
+    Assert-That 'ai: claude mcp fully converged' ((Get-TestCheck $h 'ai-claude-mcp').Level -eq 'FIXED' -and (Test-Path (Join-Path $fakeDb 'other.json'))) ((Get-TestCheck $h 'ai-claude-mcp').Items -join ' | ')
+    Set-TestAiPolicy '{"claudeMcp":false}'
+    $h = @(Get-AiHealth -Fix)
+    Assert-That 'ai: turning claudeMcp off removes exactly what it registered' (-not (Test-Path (Join-Path $fakeDb 'ctx.json')) -and -not (Test-Path (Join-Path $fakeDb 'other.json')) -and (Get-TestCheck @(Get-AiHealth) 'ai-claude-mcp').Level -eq 'SKIP') ''
+    Set-TestAiPolicy '{"_comment":"defaults only"}'
+
+    # Runner integration with -AiBundle, then uninstall.
+    New-TestBundle $v1Files $v1Targets
+    $shellExe = (Get-Process -Id $PID).Path
+    & $shellExe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File (Join-Path $mods 'Test-WindowsHealth.ps1') -Quiet -Only ai -Fix -AiBundle $aiBundle -ReportName aitest
+    $rep = Get-Content (Join-Path $env:NIX_DOTFILES_WINDOWS_STATE 'reports\aitest.json') -Raw -Encoding UTF8 | ConvertFrom-Json
+    Assert-That 'ai: runner registers the feature and passes -AiBundle' (@($rep.results | Where-Object { $_.Feature -eq 'ai' -and $_.Check -eq 'ai-files' }).Count -eq 1 -and (Test-Path (Join-Path $aiHome '.agents\skills\alpha\SKILL.md'))) ''
+    $u = @(Uninstall-AiFiles)
+    $st = Get-Content $aiState -Raw -Encoding UTF8 | ConvertFrom-Json
+    $left = @(Get-ChildItem -LiteralPath $aiHome -Recurse -File -Force | ForEach-Object { $_.FullName.Substring($aiHome.Length + 1) })
+    Assert-That 'ai: uninstall quarantines owned roots only' ($u.Count -ge 4 -and @($st.roots).Count -eq 0 -and -not (Test-Path $claudeMd) -and (Test-Path (Join-Path $aiHome '.claude\settings.json')) -and (Test-Path (Join-Path $aiHome '.codex\config.toml')) -and "$((Get-Item -LiteralPath (Join-Path $aiHome '.claude\skills\orca-cli') -Force).LinkType)" -eq 'Junction' -and @($left | Where-Object { $_ -like '.claude\skills\alpha*' -or $_ -like '.codex\AGENTS.md' }).Count -eq 0) ($left -join ', ')
+
     # --- Runner: crash isolation, corrupt previous report, host-config warning
     $shell = (Get-Process -Id $PID).Path
     $runner = Join-Path $mods 'Test-WindowsHealth.ps1'
@@ -201,6 +406,7 @@ try {
 } finally {
     $env:NIX_DOTFILES_WINDOWS_HOST = $savedHost
     $env:NIX_DOTFILES_WINDOWS_STATE = $savedState
+    foreach ($n in $aiEnvNames) { [Environment]::SetEnvironmentVariable($n, $savedAiEnv[$n]) }
     if (Test-Path $regKey) { Remove-Item $regKey -Recurse -Force }
     if (Test-Path -LiteralPath $tmp) { Remove-Item -LiteralPath $tmp -Recurse -Force -ErrorAction SilentlyContinue }
 }
