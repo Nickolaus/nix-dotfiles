@@ -4,7 +4,7 @@
 - Code style and diff-reviewable rules live in `CODING_STANDARDS.md`. Read it before writing Nix or shell; this file stays the authority on process.
 - Preserve user changes and never revert unrelated work.
 - Use Nix/Home Manager for declarative packages. On Darwin, use Homebrew casks for GUI apps that need current macOS app integration.
-- The Windows side is PowerShell + JSON, not Nix: mechanism in `modules/windows/`, host values in `hosts/<host>/windows/`. Follow `modules/windows/README.md`; check it with `Test-WindowsHealth.ps1` on Windows (or `./scripts/windows-apply.sh --no-task` from WSL), not Nix evals.
+- The Windows side is PowerShell + JSON, not Nix: mechanism in `modules/windows/`, host values in `hosts/<host>/windows/`. Follow `modules/windows/README.md`; check it read-only with `./scripts/windows-apply.sh --check` from WSL (or `Test-WindowsHealth.ps1` without `-Fix` on Windows), not Nix evals. Installing or `-Fix` changes the Windows host.
 - Keep Home Manager and nix-darwin activation idempotent. Mutable Homebrew upgrades belong in `scripts/update-system.sh`.
 - Manage secrets through sops-nix. Never commit credentials, tokens, or MCP secrets.
 - Run checks only for the changed surface. For docs-only changes, do docs/link/format sanity checks, not Nix evals. For Nix module or flake changes, use focused `nix eval`, `nix flake check`, or `./scripts/check-config.sh` depending on scope.

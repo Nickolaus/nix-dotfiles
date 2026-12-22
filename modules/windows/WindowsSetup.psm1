@@ -11,6 +11,7 @@ function Get-WsInstallRoot {
 }
 
 function Get-WsHostName {
+    if ($env:NIX_DOTFILES_WINDOWS_HOST) { return $env:NIX_DOTFILES_WINDOWS_HOST }
     $info = Join-Path (Get-WsInstallRoot) 'install.json'
     if (Test-Path -LiteralPath $info) {
         return (Get-Content -LiteralPath $info -Raw -Encoding UTF8 | ConvertFrom-Json).hostName
@@ -41,20 +42,33 @@ function Read-WsJson([string]$Path) {
 }
 
 function Merge-WsObject($Base, $Overlay) {
-    # Arrays concatenate (unique, order kept), objects merge one level deep, scalars: overlay wins.
+    # Overlay rules (host config over module defaults), applied recursively:
+    #   arrays append (strings/numbers deduplicated, objects kept as they are), objects merge,
+    #   scalars and type mismatches: overlay wins. Keys are case-insensitive.
+    #   "_replace": [keys] in the overlay object replaces those keys instead of merging them.
+    # Never assign through $( ) here: it unrolls one-element arrays into scalars.
     if ($null -eq $Base) { return $Overlay }
     if ($null -eq $Overlay) { return $Base }
+    $isObj = { param($v) $v -is [System.Management.Automation.PSCustomObject] }
+    if (-not (& $isObj $Base) -or -not (& $isObj $Overlay)) { return $Overlay }
+    $replace = @()
+    if ($Overlay.PSObject.Properties.Name -contains '_replace') { $replace = @($Overlay._replace) }
     $out = [ordered]@{}
     foreach ($p in $Base.PSObject.Properties) { $out[$p.Name] = $p.Value }
     foreach ($p in $Overlay.PSObject.Properties) {
-        $cur = $(if ($out.Contains($p.Name)) { $out[$p.Name] } else { $null })
-        if ($cur -is [array] -and $p.Value -is [array]) {
-            $out[$p.Name] = @(@($cur) + @($p.Value) | Select-Object -Unique)
-        } elseif ($cur -is [System.Management.Automation.PSCustomObject] -and $p.Value -is [System.Management.Automation.PSCustomObject]) {
-            $m = [ordered]@{}
-            foreach ($q in $cur.PSObject.Properties) { $m[$q.Name] = $q.Value }
-            foreach ($q in $p.Value.PSObject.Properties) { $m[$q.Name] = $q.Value }
-            $out[$p.Name] = [pscustomobject]$m
+        if ($p.Name -eq '_replace') { continue }
+        if (-not $out.Contains($p.Name) -or $replace -contains $p.Name) { $out[$p.Name] = $p.Value; continue }
+        $cur = $out[$p.Name]
+        if ($cur -is [array] -or $p.Value -is [array]) {
+            $list = New-Object System.Collections.Generic.List[object]
+            foreach ($v in @($cur) + @($p.Value)) {
+                if ($null -eq $v) { continue }
+                if (($v -is [string] -or $v -is [ValueType]) -and $list.Contains($v)) { continue }
+                $list.Add($v)
+            }
+            $out[$p.Name] = $list.ToArray()
+        } elseif ((& $isObj $cur) -and (& $isObj $p.Value)) {
+            $out[$p.Name] = Merge-WsObject $cur $p.Value
         } else {
             $out[$p.Name] = $p.Value
         }

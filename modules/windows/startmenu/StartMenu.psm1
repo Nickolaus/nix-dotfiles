@@ -120,31 +120,37 @@ function Invoke-SmCategories([switch]$Apply, [switch]$NoRestart) {
 }
 
 function Get-SmJunkReason($Shortcut, $Rules) {
+    # Returns $null or { Class; Reason }. Classes: remove, path, web, name, target.
     $s = $Shortcut
+    $hit = { param($c, $r) [pscustomobject]@{ Class = $c; Reason = $r } }
     if (@($Rules.keep) -contains $s.Rel) { return $null }
     $top = ($s.Rel -split '\\')[0]
     if ($s.Rel -match '\\' -and @($Rules.excludeFolders) -contains $top) { return $null }
-    if (@($Rules.remove) -contains $s.Rel) { return 'explicit remove list' }
-    foreach ($p in @($Rules.pathPatterns)) { if ($s.Rel -match "(?i)$p") { return "path ~ $p" } }
-    if ($Rules.webLinksAreJunk -and $s.Url -match '^https?://') { return 'web link' }
-    foreach ($p in @($Rules.namePatterns)) { if ($s.Name -match "(?i)$p") { return "name ~ $p" } }
-    if ($s.Target) { foreach ($p in @($Rules.targetPatterns)) { if ($s.Target -match "(?i)$p") { return "target ~ $p" } } }
+    if (@($Rules.remove) -contains $s.Rel) { return & $hit 'remove' 'explicit remove list' }
+    foreach ($p in @($Rules.pathPatterns)) { if ($s.Rel -match "(?i)$p") { return & $hit 'path' "path ~ $p" } }
+    if ($Rules.webLinksAreJunk -and $s.Url -match '^https?://') { return & $hit 'web' 'web link' }
+    foreach ($p in @($Rules.namePatterns)) { if ($s.Name -match "(?i)$p") { return & $hit 'name' "name ~ $p" } }
+    if ($s.Target) { foreach ($p in @($Rules.targetPatterns)) { if ($s.Target -match "(?i)$p") { return & $hit 'target' "target ~ $p" } } }
     $null
 }
 
 function Invoke-SmJunk {
     # Finds junk shortcuts; with -Apply moves them to the quarantine state folder (all-users ones need admin).
-    param([switch]$Apply, [System.Collections.IDictionary]$Roots)
+    # -Classes limits what -Apply moves (the unattended -Fix passes junk-rules autoFix); the rest stays 'found'.
+    param([switch]$Apply, [string[]]$Classes, [System.Collections.IDictionary]$Roots)
     if ($Apply -and $Roots) { throw '-Roots is for testing only and cannot be combined with -Apply.' }
     $rules = Get-WsConfig 'startmenu' 'junk-rules.json'
     $isAdmin = Test-WsIsAdmin
     $stamp = Get-Date -Format 'yyyy-MM-dd'
     $shortcuts = if ($Roots) { Get-SmShortcut -Roots $Roots } else { Get-SmShortcut }
     foreach ($s in $shortcuts) {
-        $reason = Get-SmJunkReason $s $rules
-        if (-not $reason) { continue }
+        $hit = Get-SmJunkReason $s $rules
+        if (-not $hit) { continue }
+        $reason = $hit.Reason
         $action = 'found'
-        if ($Apply) {
+        if ($Apply -and $Classes -and $Classes -notcontains $hit.Class) {
+            # not auto-fixable: reported for review
+        } elseif ($Apply) {
             if ($s.Scope -eq 'All' -and -not $isAdmin) { $action = 'skipped (needs admin)' }
             else {
                 $dst = Join-Path (Get-WsStateDir "quarantine\$stamp\$($s.Scope)") $s.Rel
@@ -152,12 +158,16 @@ function Invoke-SmJunk {
                 Move-Item -LiteralPath $s.Path -Destination $dst -Force
                 $action = 'quarantined'
                 $dir = Split-Path -Parent $s.Path
-                while ($dir -ne $s.Root -and -not (Get-ChildItem -LiteralPath $dir -Force)) {
-                    Remove-Item -LiteralPath $dir; $dir = Split-Path -Parent $dir
+                # Remove emptied folders up to the Programs root; stop on any listing error (never prompt).
+                while ($dir -ne $s.Root) {
+                    $left = @(Get-ChildItem -LiteralPath $dir -Force -ErrorAction Stop)
+                    if ($left.Count) { break }
+                    Remove-Item -LiteralPath $dir -Force -ErrorAction Stop
+                    $dir = Split-Path -Parent $dir
                 }
             }
         }
-        [pscustomobject]@{ Scope = $s.Scope; Rel = $s.Rel; Reason = $reason; Action = $action }
+        [pscustomobject]@{ Scope = $s.Scope; Rel = $s.Rel; Class = $hit.Class; Reason = $reason; Action = $action }
     }
 }
 
@@ -166,7 +176,7 @@ function Save-SmPinSnapshot {
     $pins = @(Get-SmPinnedList)
     $file = Join-Path (Get-WsStateDir 'snapshots') 'desired-pins.json'
     [ordered]@{ pins = $pins } | ConvertTo-Json | Set-Content -LiteralPath $file -Encoding UTF8
-    [pscustomobject]@{ Count = $pins.Count; Path = $file; Target = (Join-Path (Join-Path (Get-WsHostConfigDir) 'startmenu') 'desired-pins.json') }
+    [pscustomobject]@{ Count = $pins.Count; Path = $file; Target = "hosts/$(Get-WsHostName)/windows/startmenu/desired-pins.json" }
 }
 
 function Get-StartMenuHealth([switch]$Fix) {
@@ -186,13 +196,14 @@ function Get-StartMenuHealth([switch]$Fix) {
         New-WsResult 'stale-rules' 'WARN' @(Get-SmUnmatchedRules) 'Category rule matches no installed app'
     }
 
-    # junk (FAIL, fixable; all-users needs admin -> WARN)
-    $junk = @(Invoke-SmJunk -Apply:$Fix)
+    # junk (FAIL; -Fix quarantines only the autoFix classes, the rest needs a reviewed -Apply; all-users needs admin -> WARN)
+    $autoFix = @(Get-WsConfigValue (Get-WsConfig 'startmenu' 'junk-rules.json') 'autoFix' @())
+    $junk = @(Invoke-SmJunk -Apply:($Fix -and $autoFix.Count -gt 0) -Classes $autoFix)
     $moved = @($junk | Where-Object Action -eq 'quarantined' | ForEach-Object { "[$($_.Scope)] $($_.Rel)" })
     New-WsResult 'junk' 'FAIL' @($junk | Where-Object Action -eq 'found' | ForEach-Object { "[$($_.Scope)] $($_.Rel) ($($_.Reason))" }) `
-        'Junk shortcuts present' -Fixed $moved.Count -FixedItems $moved
+        'Junk shortcuts present: review, then Invoke-StartMenuJunk.ps1 -Apply (or add the app to keep)' -Fixed $moved.Count -FixedItems $moved
     New-WsResult 'junk-admin' 'WARN' @($junk | Where-Object Action -like 'skipped*' | ForEach-Object { "[$($_.Scope)] $($_.Rel)" }) `
-        'All-users junk needs admin: run Invoke-StartMenuJunk.ps1 -Apply in an elevated shell'
+        'All-users junk needs admin: run Invoke-StartMenuJunk.ps1 -Apply elevated, from the repository checkout'
 
     # broken shortcuts (FAIL)
     $broken = @(Get-SmShortcut | Where-Object { $_.Target -and -not (Test-Path -LiteralPath $_.Target) } |

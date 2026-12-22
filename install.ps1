@@ -9,18 +9,35 @@
     3. Registers the scheduled task 'nix-dotfiles-windows-health' (normal rights; at logon and weekly,
        catch-up when a run was missed) unless -NoTask.
     4. Applies the declared state once (Test-WindowsHealth.ps1 -Fix) unless -NoApply.
-    No administrator rights needed. Idempotent: run it again to update.
+    Without hosts\<host>\windows, steps 3 and 4 are skipped unless -AllowDefaults: an undeclared machine
+    is never changed silently. No administrator rights needed. Idempotent: run it again to update.
+.PARAMETER Source
+    Repository root to install from. Default: the checkout this script is in; otherwise GitHub.
+.PARAMETER Ref
+    Branch, tag or commit to download when installing from GitHub. Default: main.
+.PARAMETER HostName
+    Host config to use (hosts\<name>\windows). Default: the computer name, lowercased.
+.PARAMETER Rev
+    Revision label recorded in install.json (scripts/windows-apply.sh passes it; Windows git refuses
+    \\wsl.localhost checkouts as unsafe).
+.PARAMETER NoTask
+    Do not register the scheduled task.
+.PARAMETER NoApply
+    Do not run the health check with -Fix after installing.
+.PARAMETER AllowDefaults
+    Register the task and apply even when the host has no config (module defaults only).
+.PARAMETER Uninstall
+    Remove the scheduled task and the installed files. State is kept.
 .EXAMPLE
     # One-liner on any Windows machine (Windows PowerShell or PowerShell 7):
     irm https://raw.githubusercontent.com/Nickolaus/nix-dotfiles/main/install.ps1 | iex
 .EXAMPLE
-    # From a checkout on Windows, or from WSL: ./scripts/windows-apply.sh
-    .\install.ps1 -HostName bender
-.EXAMPLE
     # One-liner with parameters:
     & ([scriptblock]::Create((irm https://raw.githubusercontent.com/Nickolaus/nix-dotfiles/main/install.ps1))) -NoTask
 .EXAMPLE
-    .\install.ps1 -Uninstall
+    # From WSL (uses the working tree): ./scripts/windows-apply.sh
+    # From a Windows checkout:
+    .\install.ps1 -HostName bender
 #>
 [CmdletBinding()]
 param(
@@ -30,100 +47,124 @@ param(
     [string]$Rev,
     [switch]$NoTask,
     [switch]$NoApply,
+    [switch]$AllowDefaults,
     [switch]$Uninstall
 )
 # Keep this file ASCII: it also runs through `irm | iex` and on Windows PowerShell 5.1.
-$ErrorActionPreference = 'Stop'
-$repo = 'Nickolaus/nix-dotfiles'
-$taskName = 'nix-dotfiles-windows-health'
-$installRoot = Join-Path $env:LOCALAPPDATA 'nix-dotfiles\windows'
+# Everything runs in a child scope so `irm | iex` leaves no variables or preferences in the caller's shell.
+& {
+    $ErrorActionPreference = 'Stop'
+    $repo = 'Nickolaus/nix-dotfiles'
+    $taskName = 'nix-dotfiles-windows-health'
+    $installRoot = Join-Path $env:LOCALAPPDATA 'nix-dotfiles\windows'
+    $stateRoot = if ($env:NIX_DOTFILES_WINDOWS_STATE) { $env:NIX_DOTFILES_WINDOWS_STATE } else { Join-Path $env:LOCALAPPDATA 'nix-dotfiles\windows-state' }
+    $winPS = Join-Path $env:WINDIR 'System32\WindowsPowerShell\v1.0\powershell.exe'
 
-function Write-Step([string]$Text) { Write-Host "==> $Text" -ForegroundColor Cyan }
+    function Write-Step([string]$Text) { Write-Host "==> $Text" -ForegroundColor Cyan }
 
-function Invoke-Mirror([string]$From, [string]$To) {
-    robocopy $From $To /MIR /NFL /NDL /NJH /NJS /NP /R:1 /W:1 | Out-Null
-    if ($LASTEXITCODE -ge 8) { throw "robocopy $From -> $To failed with exit code $LASTEXITCODE" }
-    $global:LASTEXITCODE = 0
-}
-
-if ($Uninstall) {
-    if (Get-ScheduledTask -TaskName $taskName -ErrorAction SilentlyContinue) {
-        Unregister-ScheduledTask -TaskName $taskName -Confirm:$false
-        Write-Step "Removed scheduled task $taskName"
-    }
-    if (Test-Path -LiteralPath $installRoot) { Remove-Item -LiteralPath $installRoot -Recurse -Force; Write-Step "Removed $installRoot" }
-    Write-Host 'State (reports, quarantine, snapshots) kept in %LOCALAPPDATA%\nix-dotfiles\windows-state.'
-    return
-}
-
-$tmp = $null
-try {
-    # 1. Source: explicit, the checkout this script lives in, or a GitHub archive.
-    if (-not $Source -and $PSScriptRoot -and (Test-Path -LiteralPath (Join-Path $PSScriptRoot 'modules\windows'))) {
-        $Source = $PSScriptRoot
-    }
-    $origin = $Source
-    if (-not $Source) {
-        Write-Step "Downloading $repo@$Ref"
-        [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
-        $tmp = Join-Path ([IO.Path]::GetTempPath()) ("nix-dotfiles-" + [guid]::NewGuid().ToString('N'))
-        New-Item -ItemType Directory -Path $tmp | Out-Null
-        $zip = Join-Path $tmp 'src.zip'
-        Invoke-WebRequest -UseBasicParsing -Uri "https://codeload.github.com/$repo/zip/refs/heads/$Ref" -OutFile $zip
-        Expand-Archive -LiteralPath $zip -DestinationPath $tmp
-        $Source = (Get-ChildItem -LiteralPath $tmp -Directory | Select-Object -First 1).FullName
-        $origin = "github:$repo@$Ref"
-    }
-    $modules = Join-Path $Source 'modules\windows'
-    $hostDir = Join-Path $Source "hosts\$HostName\windows"
-    if (-not (Test-Path -LiteralPath $modules)) { throw "No modules\windows in $Source" }
-
-    # 2. Deploy code and host config; nothing mutable lives here.
-    Write-Step "Installing to $installRoot (host: $HostName)"
-    Invoke-Mirror $modules (Join-Path $installRoot 'modules')
-    if (Test-Path -LiteralPath $hostDir) { Invoke-Mirror $hostDir (Join-Path $installRoot 'host') }
-    else {
-        Write-Warning "No host config at hosts\$HostName\windows: only module defaults apply."
-        if (Test-Path -LiteralPath (Join-Path $installRoot 'host')) { Remove-Item -LiteralPath (Join-Path $installRoot 'host') -Recurse -Force }
-        New-Item -ItemType Directory -Path (Join-Path $installRoot 'host') | Out-Null
-    }
-    # Revision: passed in (scripts/windows-apply.sh; Windows git refuses \\wsl.localhost repos as unsafe), else read locally.
-    $rev = $Rev
-    if (-not $rev -and (Get-Command git -ErrorAction SilentlyContinue) -and (Test-Path -LiteralPath (Join-Path $Source '.git'))) {
-        $rev = (git -C $Source rev-parse --short HEAD 2>$null)
-        if ((git -C $Source status --porcelain 2>$null)) { $rev = "$rev-dirty" }
-    }
-    [ordered]@{ hostName = $HostName; source = $origin; rev = $rev; installedAt = (Get-Date -Format s) } |
-        ConvertTo-Json | Set-Content -LiteralPath (Join-Path $installRoot 'install.json') -Encoding UTF8
-
-    # 3. Scheduled task: Windows PowerShell 5.1 (always present), normal rights, headless.
-    if (-not $NoTask) {
-        Write-Step "Registering scheduled task $taskName"
-        $runner = Join-Path $installRoot 'modules\Test-WindowsHealth.ps1'
-        $shell = Join-Path $env:WINDIR 'System32\WindowsPowerShell\v1.0\powershell.exe'
-        $user = [Security.Principal.WindowsIdentity]::GetCurrent().Name
-        $action = New-ScheduledTaskAction -Execute (Join-Path $env:WINDIR 'System32\conhost.exe') `
-            -Argument "--headless `"$shell`" -NoProfile -ExecutionPolicy Bypass -File `"$runner`" -Fix -Notify -Quiet"
-        $logon = New-ScheduledTaskTrigger -AtLogOn -User $user
-        $logon.Delay = 'PT2M'
-        $weekly = New-ScheduledTaskTrigger -Weekly -DaysOfWeek Sunday -At 12:00
-        $settings = New-ScheduledTaskSettingsSet -StartWhenAvailable -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries `
-            -ExecutionTimeLimit (New-TimeSpan -Minutes 15) -MultipleInstances IgnoreNew
-        $principal = New-ScheduledTaskPrincipal -UserId $user -LogonType Interactive -RunLevel Limited
-        Register-ScheduledTask -TaskName $taskName -Action $action -Trigger $logon, $weekly -Settings $settings `
-            -Principal $principal -Description "nix-dotfiles Windows fitness function ($runner)" -Force -ErrorAction Stop | Out-Null
-        if ((Get-ScheduledTask -TaskName $taskName).Principal.RunLevel -ne 'Limited') { throw "Task $taskName is not Limited." }
+    function Invoke-Mirror([string]$From, [string]$To) {
+        robocopy $From $To /MIR /NFL /NDL /NJH /NJS /NP /R:1 /W:1 | Out-Null
+        if ($LASTEXITCODE -ge 8) { throw "robocopy $From -> $To failed with exit code $LASTEXITCODE" }
+        $global:LASTEXITCODE = 0
     }
 
-    # 4. Converge once.
-    if (-not $NoApply) {
-        Write-Step 'Applying declared state (Test-WindowsHealth.ps1 -Fix)'
-        & (Join-Path $env:WINDIR 'System32\WindowsPowerShell\v1.0\powershell.exe') -NoProfile -ExecutionPolicy Bypass `
-            -File (Join-Path $installRoot 'modules\Test-WindowsHealth.ps1') -Fix
-        $code = $LASTEXITCODE
-        if ($code -ne 0) { Write-Warning 'Health check reported FAIL items (see above). Installation itself succeeded.' }
+    function Get-SourceRev([string]$Dir) {
+        # Best effort: a missing git, an unsafe-ownership refusal or any stderr must not abort the install.
+        if (-not (Get-Command git -ErrorAction SilentlyContinue) -or -not (Test-Path -LiteralPath (Join-Path $Dir '.git'))) { return $null }
+        $ErrorActionPreference = 'Continue'
+        $r = (& git -C $Dir rev-parse --short HEAD 2>$null)
+        if ($LASTEXITCODE -ne 0 -or -not $r) { $global:LASTEXITCODE = 0; return $null }
+        $dirty = (& git -C $Dir status --porcelain 2>$null)
+        $global:LASTEXITCODE = 0
+        if ($dirty) { "$r-dirty" } else { "$r" }
     }
-    Write-Step "Done ($origin$(if ($rev) { " $rev" }))"
-} finally {
-    if ($tmp -and (Test-Path -LiteralPath $tmp)) { Remove-Item -LiteralPath $tmp -Recurse -Force -ErrorAction SilentlyContinue }
+
+    if ($Uninstall) {
+        if (Get-ScheduledTask -TaskName $taskName -ErrorAction SilentlyContinue) {
+            Unregister-ScheduledTask -TaskName $taskName -Confirm:$false
+            Write-Step "Removed scheduled task $taskName"
+        }
+        if (Test-Path -LiteralPath $installRoot) { Remove-Item -LiteralPath $installRoot -Recurse -Force; Write-Step "Removed $installRoot" }
+        Write-Host "State (reports, quarantine, snapshots) kept in $stateRoot."
+        return
+    }
+
+    $tmp = $null
+    try {
+        # 1. Source: explicit, the checkout this script lives in, or a GitHub archive.
+        $src = $Source
+        if (-not $src -and $PSCommandPath -and (Test-Path -LiteralPath (Join-Path (Split-Path -Parent $PSCommandPath) 'modules\windows'))) {
+            $src = Split-Path -Parent $PSCommandPath
+        }
+        $origin = $src
+        $rev = $Rev
+        if (-not $src) {
+            Write-Step "Downloading $repo@$Ref"
+            [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
+            $tmp = Join-Path ([IO.Path]::GetTempPath()) ("nix-dotfiles-" + [guid]::NewGuid().ToString('N'))
+            New-Item -ItemType Directory -Path $tmp | Out-Null
+            $zip = Join-Path $tmp 'src.zip'
+            # codeload resolves branches, tags and commit SHAs alike.
+            Invoke-WebRequest -UseBasicParsing -Uri "https://codeload.github.com/$repo/zip/$Ref" -OutFile $zip
+            # ZipFile instead of Expand-Archive: identical on 5.1 and 7, independent of the Archive module version.
+            Add-Type -AssemblyName System.IO.Compression.FileSystem
+            [IO.Compression.ZipFile]::ExtractToDirectory($zip, (Join-Path $tmp 'x'))
+            $src = (Get-ChildItem -LiteralPath (Join-Path $tmp 'x') -Directory | Select-Object -First 1).FullName
+            $origin = "github:$repo@$Ref"
+            if (-not $rev) { $rev = $Ref }
+        }
+        $modules = Join-Path $src 'modules\windows'
+        $hostDir = Join-Path $src "hosts\$HostName\windows"
+        if (-not (Test-Path -LiteralPath $modules)) { throw "No modules\windows in $src" }
+        $declared = Test-Path -LiteralPath $hostDir
+        if (-not $rev) { $rev = Get-SourceRev $src }
+
+        # 2. Deploy code and host config; nothing mutable lives here.
+        Write-Step "Installing to $installRoot (host: $HostName)"
+        Invoke-Mirror $modules (Join-Path $installRoot 'modules')
+        $hostTarget = Join-Path $installRoot 'host'
+        if ($declared) { Invoke-Mirror $hostDir $hostTarget }
+        else {
+            if (Test-Path -LiteralPath $hostTarget) { Remove-Item -LiteralPath $hostTarget -Recurse -Force }
+            New-Item -ItemType Directory -Path $hostTarget | Out-Null
+        }
+        [ordered]@{ hostName = $HostName; source = $origin; rev = $rev; installedAt = (Get-Date -Format s) } |
+            ConvertTo-Json | Set-Content -LiteralPath (Join-Path $installRoot 'install.json') -Encoding UTF8
+
+        $converge = $declared -or $AllowDefaults
+        if (-not $converge) {
+            Write-Warning ("No host config at hosts\$HostName\windows: installed only, no scheduled task and no -Fix. " +
+                "Declare the host (see modules\windows\README.md) or re-run with -AllowDefaults.")
+        }
+
+        # 3. Scheduled task: Windows PowerShell 5.1 (always present), normal rights, headless, never prompts.
+        if ($converge -and -not $NoTask) {
+            Write-Step "Registering scheduled task $taskName"
+            $runner = Join-Path $installRoot 'modules\Test-WindowsHealth.ps1'
+            $user = [Security.Principal.WindowsIdentity]::GetCurrent().Name
+            # conhost --headless keeps the console hidden (undocumented conhost switch, verified on Windows 11).
+            $action = New-ScheduledTaskAction -Execute (Join-Path $env:WINDIR 'System32\conhost.exe') `
+                -Argument "--headless `"$winPS`" -NoProfile -NonInteractive -ExecutionPolicy Bypass -File `"$runner`" -Fix -Notify -Quiet"
+            $logon = New-ScheduledTaskTrigger -AtLogOn -User $user
+            $logon.Delay = 'PT2M'
+            $weekly = New-ScheduledTaskTrigger -Weekly -DaysOfWeek Sunday -At 12:00
+            $settings = New-ScheduledTaskSettingsSet -StartWhenAvailable -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries `
+                -ExecutionTimeLimit (New-TimeSpan -Minutes 15) -MultipleInstances IgnoreNew
+            $principal = New-ScheduledTaskPrincipal -UserId $user -LogonType Interactive -RunLevel Limited
+            Register-ScheduledTask -TaskName $taskName -Action $action -Trigger $logon, $weekly -Settings $settings `
+                -Principal $principal -Description "nix-dotfiles Windows fitness function ($runner)" -Force -ErrorAction Stop | Out-Null
+            if ((Get-ScheduledTask -TaskName $taskName).Principal.RunLevel -ne 'Limited') { throw "Task $taskName is not Limited." }
+        }
+
+        # 4. Converge once.
+        if ($converge -and -not $NoApply) {
+            Write-Step 'Applying declared state (Test-WindowsHealth.ps1 -Fix)'
+            & $winPS -NoProfile -NonInteractive -ExecutionPolicy Bypass -File (Join-Path $installRoot 'modules\Test-WindowsHealth.ps1') -Fix
+            if ($LASTEXITCODE -ne 0) { Write-Warning 'Health check reported FAIL items (see above). Installation itself succeeded.' }
+            $global:LASTEXITCODE = 0
+        }
+        Write-Step "Done ($origin$(if ($rev) { " $rev" }))"
+    } finally {
+        if ($tmp -and (Test-Path -LiteralPath $tmp)) { Remove-Item -LiteralPath $tmp -Recurse -Force -ErrorAction SilentlyContinue }
+    }
 }

@@ -4,6 +4,12 @@
 Set-StrictMode -Version Latest
 Import-Module (Join-Path (Split-Path -Parent $PSScriptRoot) 'WindowsSetup.psm1') -Force -Global
 
+function ConvertTo-WsComparable($Value) {
+    # Type-strict comparison key: "False" vs false and [1] vs 1 must count as drift.
+    if ($null -eq $Value) { return 'null' }
+    ConvertTo-Json -InputObject $Value -Compress -Depth 8
+}
+
 function Get-SettingsHealth([switch]$Fix) {
     $cfg = Get-WsConfig 'settings' 'desired-settings.json'
     $settings = @(Get-WsConfigValue $cfg 'settings' @())
@@ -12,23 +18,29 @@ function Get-SettingsHealth([switch]$Fix) {
     foreach ($s in $settings) {
         if ($s.type -eq 'registry') {
             $key = [Environment]::ExpandEnvironmentVariables($s.key)
-            $cur = (Get-ItemProperty -LiteralPath $key -Name $s.name -ErrorAction SilentlyContinue).($s.name)
-            if ($cur -ne $s.value) {
+            # A missing key or value is drift, not an error (StrictMode throws on absent properties).
+            $item = Get-ItemProperty -LiteralPath $key -ErrorAction SilentlyContinue
+            $cur = $null
+            if ($null -ne $item -and $item.PSObject.Properties[$s.name]) { $cur = $item.($s.name) }
+            if ((ConvertTo-WsComparable $cur) -ne (ConvertTo-WsComparable $s.value)) {
                 if ($Fix) {
                     if (-not (Test-Path -LiteralPath $key)) { New-Item -Path $key -Force | Out-Null }
                     $kind = Get-WsConfigValue $s 'kind' 'DWord'
                     New-ItemProperty -LiteralPath $key -Name $s.name -Value $s.value -PropertyType $kind -Force | Out-Null
                     $fixed += $s.description
-                } else { $drift += "$($s.description): '$cur' (want '$($s.value)')" }
+                } else { $drift += "$($s.description): $(ConvertTo-WsComparable $cur) (want $(ConvertTo-WsComparable $s.value))" }
             }
         } elseif ($s.type -eq 'json') {
             $file = [Environment]::ExpandEnvironmentVariables($s.file)
             if (-not (Test-Path -LiteralPath $file)) { $drift += "$($s.description): file missing ($file)"; continue }
             $node = Get-Content -LiteralPath $file -Raw -Encoding UTF8 | ConvertFrom-Json
             foreach ($part in ($s.path -split '\.')) {
-                $node = if ($null -ne $node -and $node.PSObject.Properties.Name -contains $part) { $node.$part } else { $null }
+                # Plain assignment: an if-expression would unroll a one-element array ([1] -> 1).
+                if ($null -ne $node -and $node.PSObject.Properties.Name -contains $part) { $node = $node.$part } else { $node = $null }
             }
-            if ($node -ne $s.value) { $drift += "$($s.description): '$node' (want '$($s.value)')" }
+            if ((ConvertTo-WsComparable $node) -ne (ConvertTo-WsComparable $s.value)) {
+                $drift += "$($s.description): $(ConvertTo-WsComparable $node) (want $(ConvertTo-WsComparable $s.value))"
+            }
         } else {
             $drift += "$($s.description): unknown type '$($s.type)'"
         }

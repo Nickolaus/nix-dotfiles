@@ -1,4 +1,5 @@
 # Windows package ownership: every app is managed by exactly one package manager (packages.json).
+# Managers read: scoop and winget (including msstore entries from winget export).
 # Keep this file ASCII (Windows PowerShell 5.1 reads BOM-less scripts as ANSI).
 Set-StrictMode -Version Latest
 Import-Module (Join-Path (Split-Path -Parent $PSScriptRoot) 'WindowsSetup.psm1') -Force -Global
@@ -36,33 +37,26 @@ function Get-PkgInventory {
             }
         } finally { Remove-Item -LiteralPath $tmp -ErrorAction SilentlyContinue }
     }
-    if (Get-Command choco -ErrorAction SilentlyContinue) {
-        choco list -r 2>$null | Where-Object { $_ -match '^[^|]+\|' } | ForEach-Object {
-            $id = ($_ -split '\|')[0]
-            if ($id -notin 'chocolatey', 'chocolatey-core.extension') {
-                [pscustomobject]@{ Manager = 'choco'; Id = $id; Key = (Get-PkgKey $id $aliases) }
-            }
-        }
-    }
 }
 
 function Get-PackagesHealth {
     $cfg = Get-WsConfig 'packages' 'packages.json'
-    $expected = @(Get-WsConfigValue $cfg 'expectedManagers' @('winget', 'scoop'))
+    $expected = @(Get-WsConfigValue $cfg 'expectedManagers' @())
     $allow = @(Get-WsConfigValue $cfg 'allowMultiple' @())
-    $deprecated = @(Get-WsConfigValue $cfg 'deprecatedManagers' @())
     $inventory = @(Get-PkgInventory)
     $seen = @($inventory | ForEach-Object Manager | Select-Object -Unique)
 
     # A manager that returns nothing makes the other checks blind: that is a FAIL, never a silent PASS.
-    New-WsResult 'pkg-coverage' 'FAIL' @($expected | Where-Object { $seen -notcontains $_ } |
-            ForEach-Object { "$_ returned no packages (missing or failed in this context)" }) 'Package manager could not be read'
+    if ($expected.Count) {
+        New-WsResult 'pkg-coverage' 'FAIL' @($expected | Where-Object { $seen -notcontains $_ } |
+                ForEach-Object { "$_ returned no packages (missing or failed in this context)" }) 'Package manager could not be read'
+    } else {
+        New-WsSkip 'pkg-coverage' 'no expectedManagers declared for this host'
+    }
     New-WsResult 'packages' 'FAIL' @($inventory | Group-Object Key |
             Where-Object { @($_.Group | ForEach-Object Manager | Select-Object -Unique).Count -gt 1 -and $allow -notcontains $_.Name } |
             ForEach-Object { "$($_.Name): $(($_.Group | ForEach-Object { "$($_.Manager):$($_.Id)" }) -join ' + ')" }) `
         'App managed by more than one package manager'
-    New-WsResult 'pkg-deprecated' 'WARN' @($inventory | Where-Object { $deprecated -contains $_.Manager } |
-            ForEach-Object { "$($_.Manager):$($_.Id)" }) 'Package managed by a deprecated manager'
 }
 
 Export-ModuleMember -Function Get-PkgInventory, Get-PackagesHealth

@@ -1,18 +1,6 @@
 {
-  "_comment": "Package ownership policy: every app is managed by exactly one package manager. Keys are normalized (lowercase letters and digits); winget IDs use the segment after the publisher.",
-  "policy": {
-    "winget": "GUI desktop apps (default for anything with a Start menu entry)",
-    "scoop": "CLI and developer tooling, portable tools without installers",
-    "msstore": "Store/MSIX apps",
-    "choco": "deprecated: do not add packages"
-  },
-  "expectedManagers": [
-    "winget",
-    "scoop"
-  ],
-  "deprecatedManagers": [
-    "choco"
-  ],
+  "_comment": "Package ownership: every app is managed by exactly one package manager. Keys are normalized (lowercase letters and digits); winget IDs use the segment after the publisher. Hosts declare expectedManagers.",
+  "expectedManagers": [],
   "aliases": {
     "openjdk21": "openjdk",
     "githubdesktop": "github",

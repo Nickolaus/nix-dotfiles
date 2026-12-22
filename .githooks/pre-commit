@@ -39,9 +39,16 @@ fi
 ps_files=$(grep -E '\.(ps1|psm1)$' <<<"$staged" || true)
 if [[ -n "$ps_files" ]]; then
     echo "pre-commit: ASCII check on staged PowerShell files" >&2
+    # Byte range instead of grep -P: BSD grep on macOS has no -P. Exit 0 = match, 1 = clean, 2+ = error.
+    high_bytes=$(printf '[\200-\377]')
     while IFS= read -r f; do
-        if LC_ALL=C grep -nP '[^\x00-\x7F]' "$f" >&2; then
+        rc=0
+        LC_ALL=C grep -n "$high_bytes" "$f" >&2 || rc=$?
+        if [[ $rc -eq 0 ]]; then
             echo "pre-commit: $f contains non-ASCII characters (see modules/windows/README.md)" >&2
+            exit 1
+        elif [[ $rc -gt 1 ]]; then
+            echo "pre-commit: ASCII check failed to run on $f" >&2
             exit 1
         fi
     done <<<"$ps_files"

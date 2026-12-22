@@ -1,0 +1,7 @@
+{
+  "_comment": "bender: winget owns GUI apps, scoop owns CLI and developer tooling. Both must be readable, otherwise the ownership check would be blind.",
+  "expectedManagers": [
+    "winget",
+    "scoop"
+  ]
+}

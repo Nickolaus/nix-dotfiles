@@ -1,5 +1,9 @@
 {
-  "_comment": "Generic junk-shortcut rules (case-insensitive regexes, paths relative to the Programs folder). Hosts add 'keep' and 'remove' lists; arrays from host config are appended to these.",
+  "_comment": "Generic junk-shortcut rules (case-insensitive regexes, paths relative to the Programs folder). Hosts add 'keep' and 'remove' lists; arrays from host config are appended to these. autoFix: classes the unattended -Fix quarantines (remove, path, web, name, target); other hits are reported for a reviewed Invoke-StartMenuJunk.ps1 -Apply.",
+  "autoFix": [
+    "remove",
+    "target"
+  ],
   "excludeFolders": [
     "Accessibility",
     "Accessories",

@@ -82,6 +82,8 @@ nix-dotfiles/
     │   ├── flatpak/               # Declarative Flatpak management
     │   └── btrfs-maintenance/     # Automated Btrfs maintenance
     └── windows/                   # Windows modules (PowerShell + JSON; Nix does not run on Windows)
+        ├── README.md              # Usage, config keys, checks, conventions
+        ├── WindowsSetup.psm1      # Shared: paths, config overlay, results
         ├── Test-WindowsHealth.ps1 # Health check over all features, run by a scheduled task
         ├── startmenu/             # Start menu categories, junk shortcuts, pins
         ├── settings/              # Declared registry and app settings
@@ -167,6 +169,7 @@ OS-specific packages and features clearly separated in `darwin/` and `linux/` di
 ### System Configuration
 ```
 flake.nix → hosts/{zoidberg,farnsworth} → modules/{darwin,nixos}
+install.ps1 → hosts/<host>/windows (JSON) + modules/windows (PowerShell)   # Windows side, outside Nix
 ```
 
 ### User Configuration
@@ -259,6 +262,11 @@ Desktop environment tools, Linux-specific applications:
 ### System-Level Modules
 1. Create `modules/darwin/new-module/` or `modules/nixos/new-module/`
 2. Import in appropriate host configuration (`hosts/*/default.nix`)
+
+### Windows Features
+1. Create `modules/windows/<feature>/` (PowerShell module, optional `defaults/`)
+2. Register it in the feature registry of `modules/windows/Test-WindowsHealth.ps1`
+3. Put host values in `hosts/<host>/windows/<feature>/` (see `modules/windows/README.md`)
 
 ## Secrets Management
 
