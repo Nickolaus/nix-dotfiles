@@ -1,0 +1,6 @@
+{
+  "_comment": "Start menu health thresholds. Windows hides a category with fewer than three apps. Hosts append to allowOther (apps that may stay in Other) and allowDuplicates (names allowed twice).",
+  "minCategorySize": 3,
+  "allowOther": [],
+  "allowDuplicates": []
+}

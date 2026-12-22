@@ -23,9 +23,45 @@ if [[ -n "$sh_files" ]]; then
     done <<<"$sh_files"
 fi
 
+json_files=$(grep -E '\.json$' <<<"$staged" || true)
+if [[ -n "$json_files" ]]; then
+    if command -v jq >/dev/null 2>&1; then
+        echo "pre-commit: jq on staged .json files" >&2
+        while IFS= read -r f; do
+            jq empty "$f"
+        done <<<"$json_files"
+    else
+        echo "pre-commit: jq not found, skipping JSON check" >&2
+    fi
+fi
+
+# Windows PowerShell 5.1 reads BOM-less scripts as ANSI, so non-ASCII bytes break them.
+ps_files=$(grep -E '\.(ps1|psm1)$' <<<"$staged" || true)
+if [[ -n "$ps_files" ]]; then
+    echo "pre-commit: ASCII check on staged PowerShell files" >&2
+    while IFS= read -r f; do
+        if LC_ALL=C grep -nP '[^\x00-\x7F]' "$f" >&2; then
+            echo "pre-commit: $f contains non-ASCII characters (see modules/windows/README.md)" >&2
+            exit 1
+        fi
+    done <<<"$ps_files"
+    if command -v pwsh >/dev/null 2>&1; then
+        echo "pre-commit: parsing staged PowerShell files" >&2
+        while IFS= read -r f; do
+            # pwsh -Command joins trailing arguments into the code, so the path goes via the environment.
+            # shellcheck disable=SC2016 # PowerShell code: $env/$e must reach pwsh unexpanded
+            PS_PARSE_FILE="$f" pwsh -NoProfile -NonInteractive -Command '$e = $null; [void][System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path -LiteralPath $env:PS_PARSE_FILE).ProviderPath, [ref]$null, [ref]$e); if ($e) { $e | ForEach-Object { [Console]::Error.WriteLine("$($env:PS_PARSE_FILE): $_") }; exit 1 }'
+        done <<<"$ps_files"
+    else
+        echo "pre-commit: pwsh not found, skipping PowerShell parse" >&2
+    fi
+fi
+
 # Catalog manifest eval catches removed or renamed skill pins and broken
 # module wiring (the usual `update-system` failure) in one targeted eval.
-if grep -qE '^(flake\.(nix|lock)|flake/|hosts/|home/|modules/|overlays/|packages/)' <<<"$staged" \
+# Windows files (modules/windows, hosts/*/windows) are not Nix inputs and do not trigger it.
+nix_surface=$(grep -vE '^(modules/windows/|hosts/[^/]+/windows/)' <<<"$staged" || true)
+if grep -qE '^(flake\.(nix|lock)|flake/|hosts/|home/|modules/|overlays/|packages/)' <<<"$nix_surface" \
     && [[ "$(uname -s)" == Darwin ]]; then
     echo "pre-commit: evaluating zoidberg catalog manifest" >&2
     nix eval --raw '.#darwinConfigurations.zoidberg.config.home-manager.users."C.Hessel".home.file.".agents/catalog/manifest.json".text' >/dev/null

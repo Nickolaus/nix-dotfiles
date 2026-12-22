@@ -1,0 +1,21 @@
+{
+  "_comment": "bender additions to the module junk rules. keep: never quarantined. remove: always quarantined (installers recreate them on update).",
+  "keep": [
+    "Steam\\BioShock Remastered.url"
+  ],
+  "remove": [
+    "Cheat Engine 7.5\\Cheat Engine (32-bit).lnk",
+    "Cheat Engine 7.5\\Cheat Engine (64-bit SSE4-AVX2).lnk",
+    "Cheat Engine 7.5\\Cheat Engine (64-bit).lnk",
+    "Cheat Engine 7.5\\Kernel stuff\\Unload kernel module.lnk",
+    "Gigabyte Speed\\Gigabyte Speed Konsole.lnk",
+    "Microsoft Office Tools\\Office-Spracheinstellungen.lnk",
+    "Microsoft Office Tools\\Spreadsheet Compare.lnk",
+    "ScummVM\\ScummVM (mit Konsolenfenster).lnk",
+    "ScummVM\\Spielstände\\Spielstände.lnk",
+    "VideoLAN\\VLC media player skinned.lnk",
+    "DAirRegistration\\DAirRegistration.lnk",
+    "DiskInternals\\DiskInternals Research.lnk",
+    "DiskInternals\\DiskInternals.lnk"
+  ]
+}

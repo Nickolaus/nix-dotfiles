@@ -1,0 +1,33 @@
+{
+  "_comment": "bender settings. type=registry entries are repaired by -Fix (key, name, value, optional kind); type=json entries are files owned by running apps and only reported (file, dot path, value).",
+  "settings": [
+    {
+      "description": "PowerToys Run disabled (Command Palette is the launcher)",
+      "type": "json",
+      "file": "%LOCALAPPDATA%\\Microsoft\\PowerToys\\settings.json",
+      "path": "enabled.PowerToys Run",
+      "value": false
+    },
+    {
+      "description": "Command Palette hotkey Alt+Space: alt",
+      "type": "json",
+      "file": "%LOCALAPPDATA%\\Packages\\Microsoft.CommandPalette_8wekyb3d8bbwe\\LocalState\\settings.json",
+      "path": "Hotkey.alt",
+      "value": true
+    },
+    {
+      "description": "Command Palette hotkey Alt+Space: no Windows key",
+      "type": "json",
+      "file": "%LOCALAPPDATA%\\Packages\\Microsoft.CommandPalette_8wekyb3d8bbwe\\LocalState\\settings.json",
+      "path": "Hotkey.win",
+      "value": false
+    },
+    {
+      "description": "Command Palette hotkey Alt+Space: space",
+      "type": "json",
+      "file": "%LOCALAPPDATA%\\Packages\\Microsoft.CommandPalette_8wekyb3d8bbwe\\LocalState\\settings.json",
+      "path": "Hotkey.code",
+      "value": 32
+    }
+  ]
+}

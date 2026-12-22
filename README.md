@@ -56,6 +56,7 @@
 
 - 🍎 **macOS Support**: nix-darwin with AeroSpace window manager, Homebrew integration
 - 🐧 **Linux Ready**: NixOS configuration structure (example included)
+- 🪟 **Windows Side**: Start menu, settings and package ownership for the Windows host of a WSL machine, with a scheduled health check ([modules/windows](modules/windows/README.md))
 - 🏠 **Home Manager**: User-level configuration management
 - 🔒 **Secrets Management**: SOPS-encrypted secrets with age
 - 📦 **Package Management**: Organized cross-platform and platform-specific packages
@@ -245,6 +246,17 @@ nix run nix-darwin -- switch --flake ~/.config/nix-dotfiles
 ```bash
 sudo nixos-rebuild switch --flake ~/.config/nix-dotfiles/
 ```
+
+#### Windows (host of a WSL machine)
+```powershell
+# On Windows, no checkout needed:
+irm https://raw.githubusercontent.com/Nickolaus/nix-dotfiles/main/install.ps1 | iex
+```
+```bash
+# Or from WSL, using this checkout:
+./scripts/windows-apply.sh
+```
+Details: [modules/windows/README.md](modules/windows/README.md).
 
 ### 3. System Updates
 

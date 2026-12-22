@@ -8,6 +8,7 @@ This document describes the organization and design principles of this cross-pla
 nix-dotfiles/
 ├── flake.nix                      # Main flake configuration with outputs
 ├── install.sh                     # Cross-platform installation script
+├── install.ps1                    # Windows installer: modules/windows + hosts/<host>/windows
 │
 ├── images/                        # System images (ISOs, VM images, disk images)
 │   ├── README.md                  # Images directory documentation
@@ -17,11 +18,15 @@ nix-dotfiles/
 │
 ├── scripts/                       # Utility scripts and tools
 │   ├── update-system.sh           # System update automation
+│   ├── windows-apply.sh           # Apply the Windows side from WSL (runs install.ps1)
 │   └── hot-benchmark.sh           # AI model benchmarking
 │
 ├── hosts/                         # System configurations per machine
 │   ├── zoidberg/                  # macOS system (nix-darwin)
 │   │   └── ...
+│   ├── bender/                    # Windows PC: NixOS-WSL system and the Windows host itself
+│   │   ├── default.nix            # NixOS-WSL system configuration
+│   │   └── windows/               # Windows host values (JSON per feature, read by modules/windows)
 │   ├── farnsworth/                # Linux laptop (NixOS, multi-arch)
 │   │   ├── default.nix            # Main system configuration
 │   │   ├── disko.nix              # Declarative disk layout
@@ -70,12 +75,17 @@ nix-dotfiles/
     │   ├── aerospace/             # Window manager configuration
     │   ├── brew/                  # Homebrew package management
     │   └── system/                # System-level settings
-    └── nixos/                     # NixOS system modules
-        ├── hyprland/              # Hyprland system configuration
-        ├── hardware/              # Hardware support (GPU drivers)
-        ├── impermanence/          # Tmpfs root configuration
-        ├── flatpak/               # Declarative Flatpak management
-        └── btrfs-maintenance/     # Automated Btrfs maintenance
+    ├── nixos/                     # NixOS system modules
+    │   ├── hyprland/              # Hyprland system configuration
+    │   ├── hardware/              # Hardware support (GPU drivers)
+    │   ├── impermanence/          # Tmpfs root configuration
+    │   ├── flatpak/               # Declarative Flatpak management
+    │   └── btrfs-maintenance/     # Automated Btrfs maintenance
+    └── windows/                   # Windows modules (PowerShell + JSON; Nix does not run on Windows)
+        ├── Test-WindowsHealth.ps1 # Health check over all features, run by a scheduled task
+        ├── startmenu/             # Start menu categories, junk shortcuts, pins
+        ├── settings/              # Declared registry and app settings
+        └── packages/              # One app = one Windows package manager
 ```
 
 ## Design Principles
@@ -320,6 +330,12 @@ sudo determinate-nixd status
 - **Status:** ✅ Configured
 - **Use Case:** Non-NixOS Linux systems
 - **Config:** `homeConfigurations."C.Hessel"` in `flake.nix`
+
+### Windows
+- **Status:** ✅ Configured (`bender`)
+- **System:** PowerShell modules, not Nix: `modules/windows/` (mechanism) + `hosts/<host>/windows/` (values)
+- **Apply:** `install.ps1` (one-liner from GitHub, or from a checkout) or `scripts/windows-apply.sh` from WSL
+- **Guard:** scheduled health check (`Test-WindowsHealth.ps1`); see `modules/windows/README.md`
 
 ## Configuration Files
 
