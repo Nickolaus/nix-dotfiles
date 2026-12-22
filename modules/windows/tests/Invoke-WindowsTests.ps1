@@ -248,7 +248,7 @@ try {
 
     $h = @(Get-AiHealth)
     $files = Get-TestCheck $h 'ai-files'
-    Assert-That 'ai: dry run reports missing roots, writes nothing' ($files.Level -eq 'FAIL' -and @($files.Items) -contains '.claude\CLAUDE.md: missing (1 file(s))' -and -not (Test-Path (Join-Path $aiHome '.claude\CLAUDE.md')) -and -not (Test-Path $aiState)) ($files.Items -join ' | ')
+    Assert-That 'ai: dry run reports missing roots, writes nothing' ($files.Level -eq 'FAIL' -and @($files.Items) -contains '.claude\CLAUDE.md: missing (1 file(s))' -and -not (Test-Path (Join-Path $aiHome '.claude\CLAUDE.md')) -and -not (Test-Path (Split-Path -Parent $aiState))) ($files.Items -join ' | ')
     $col = Get-TestCheck $h 'ai-collision'
     Assert-That 'ai: junction and unmanaged dir are collisions' ($col.Level -eq 'WARN' -and $col.Count -eq 2) ($col.Items -join ' | ')
     Assert-That 'ai: claude mcp off by default' ((Get-TestCheck $h 'ai-claude-mcp').Level -eq 'SKIP') ''
@@ -268,6 +268,43 @@ try {
     $files = Get-TestCheck $h 'ai-files'
     Assert-That 'ai: second -Fix changes nothing' ($files.Level -eq 'PASS' -and $files.Fixed -eq 0) "$($files.Level) fixed=$($files.Fixed)"
 
+    # A temporary file of an interrupted copy is neither drift nor a collision, and -Fix deletes it.
+    $leftover = Join-Path $aiHome '.claude\skills\alpha\SKILL.md.nix-dotfiles-tmp'
+    [IO.File]::WriteAllText($leftover, 'half', $utf8)
+    $h = @(Get-AiHealth)
+    $seen = @(@((Get-TestCheck $h 'ai-files').Items) + @((Get-TestCheck $h 'ai-collision').Items) | Where-Object { $_ -like '*nix-dotfiles-tmp*' }).Count
+    $null = Get-AiHealth -Fix
+    Assert-That 'ai: tmp leftovers are not listed and -Fix deletes them' ($seen -eq 0 -and -not (Test-Path -LiteralPath $leftover) -and (Get-TestCheck $h 'ai-files').Level -eq 'PASS') "seen=$seen"
+
+    # A junction inside an owned directory root is never entered: nothing outside the profile is
+    # compared, quarantined or overwritten through it.
+    $outside = Join-Path $tmp 'outside'
+    New-Item -ItemType Directory -Force -Path $outside | Out-Null
+    [IO.File]::WriteAllText((Join-Path $outside 'a.md'), "outside`n", $utf8)
+    $refDir = Join-Path $aiHome '.claude\skills\alpha\ref'
+    Remove-Item -LiteralPath $refDir -Recurse -Force
+    cmd /c mklink /J $refDir $outside | Out-Null
+    $h = @(Get-AiHealth -Fix)
+    $outsideIntact = [IO.File]::ReadAllText((Join-Path $outside 'a.md')) -eq "outside`n" -and @(Get-ChildItem -LiteralPath $outside -Force).Count -eq 1
+    $st = Get-Content $aiState -Raw -Encoding UTF8 | ConvertFrom-Json
+    Assert-That 'ai: junction inside an owned root is a collision, never entered' ($outsideIntact -and "$((Get-Item -LiteralPath $refDir -Force).LinkType)" -eq 'Junction' -and @(Get-TestQuarantined '.claude\skills\alpha\ref').Count -eq 0 -and @((Get-TestCheck $h 'ai-collision').Items | Where-Object { $_ -like '.claude\skills\alpha\ref\a.md*junction*' }).Count -eq 1 -and @($st.files) -contains '.claude\skills\alpha\ref\a.md') ((Get-TestCheck $h 'ai-collision').Items -join ' | ')
+    cmd /c rmdir $refDir | Out-Null
+    $null = Get-AiHealth -Fix
+    Assert-That 'ai: after the junction is gone -Fix redeploys the file' ((Get-Content (Join-Path $refDir 'a.md') -Raw) -eq "ref`n" -and [IO.File]::ReadAllText((Join-Path $outside 'a.md')) -eq "outside`n") ''
+
+    # A locked file fails its own root only: the other roots are still repaired and state.json
+    # keeps every owned root.
+    Set-Content $claudeMd 'edited and locked' -Encoding ASCII
+    Remove-Item -LiteralPath (Join-Path $aiHome '.codex\AGENTS.md')
+    $rootsBefore = @((Get-Content $aiState -Raw -Encoding UTF8 | ConvertFrom-Json).roots)
+    $lock = [IO.File]::Open($claudeMd, [IO.FileMode]::Open, [IO.FileAccess]::ReadWrite, [IO.FileShare]::None)
+    try { $h = @(Get-AiHealth -Fix) } finally { $lock.Dispose() }
+    $st = Get-Content $aiState -Raw -Encoding UTF8 | ConvertFrom-Json
+    $failItems = @((Get-TestCheck $h 'ai-files').Items | Where-Object { $_ -like '.claude\CLAUDE.md: could not be checked or repaired*' })
+    Assert-That 'ai: a locked file fails its root, the rest is repaired, state keeps every root' ($failItems.Count -eq 1 -and (Get-TestCheck $h 'ai-files').Level -eq 'FAIL' -and (Test-Path (Join-Path $aiHome '.codex\AGENTS.md')) -and @($st.roots).Count -eq $rootsBefore.Count -and @($st.roots) -contains '.claude\CLAUDE.md' -and @($st.files) -contains '.claude\CLAUDE.md') "items=$((Get-TestCheck $h 'ai-files').Items -join ' | ') roots=$(@($st.roots) -join ',')"
+    $h = @(Get-AiHealth -Fix)
+    Assert-That 'ai: after the lock is gone -Fix restores the file' ((Get-TestCheck $h 'ai-files').Level -eq 'FIXED' -and [Convert]::ToBase64String([IO.File]::ReadAllBytes($claudeMd)) -eq [Convert]::ToBase64String($utf8.GetBytes($nonAscii))) ((Get-TestCheck $h 'ai-files').Items -join ' | ')
+
     # Drift: an edited managed file is restored and the edit kept in quarantine; a file the user
     # added inside a managed directory is reported, never touched.
     $alphaSkill = Join-Path $aiHome '.claude\skills\alpha\SKILL.md'
@@ -285,11 +322,17 @@ try {
         claude = $v1Targets.claude
         codex  = [ordered]@{ roots = @('.codex/AGENTS.md'); mcpServers = @() }
     }
+    $agentsAlpha = Join-Path $aiHome '.agents\skills\alpha'
+    Set-Content (Join-Path $agentsAlpha 'mine.txt') 'user note' -Encoding ASCII
+    cmd /c mklink /J (Join-Path $agentsAlpha 'link') $outside | Out-Null
     New-TestBundle $v2Files $v2Targets
     $h = @(Get-AiHealth)
     Assert-That 'ai: pruning is reported before -Fix' (@((Get-TestCheck $h 'ai-files').Items) -contains '.agents\skills\alpha: no longer in the bundle' -and @((Get-TestCheck $h 'ai-files').Items) -contains '.claude\skills\alpha\ref\a.md: no longer in the bundle') ((Get-TestCheck $h 'ai-files').Items -join ' | ')
     $null = Get-AiHealth -Fix
-    Assert-That 'ai: -Fix prunes to quarantine, never deletes' (-not (Test-Path (Join-Path $aiHome '.agents\skills\alpha')) -and -not (Test-Path (Join-Path $aiHome '.claude\skills\alpha\ref\a.md')) -and @(Get-TestQuarantined '.agents\skills\alpha').Count -ge 1 -and @(Get-TestQuarantined '.claude\skills\alpha\ref\a.md').Count -ge 1) ''
+    Assert-That 'ai: pruning a folder root keeps user files and junctions in place' (-not (Test-Path (Join-Path $agentsAlpha 'SKILL.md')) -and (Test-Path (Join-Path $agentsAlpha 'mine.txt')) -and "$((Get-Item -LiteralPath (Join-Path $agentsAlpha 'link') -Force).LinkType)" -eq 'Junction' -and [IO.File]::ReadAllText((Join-Path $outside 'a.md')) -eq "outside`n" -and @(Get-ChildItem -LiteralPath $outside -Force).Count -eq 1 -and @(Get-ChildItem -LiteralPath $agentsAlpha -Force).Count -eq 2) (@(Get-ChildItem -LiteralPath $agentsAlpha -Force | ForEach-Object Name) -join ',')
+    cmd /c rmdir (Join-Path $agentsAlpha 'link') | Out-Null
+    Remove-Item -LiteralPath $agentsAlpha -Recurse -Force
+    Assert-That 'ai: -Fix prunes to quarantine, never deletes' (-not (Test-Path (Join-Path $agentsAlpha 'SKILL.md')) -and -not (Test-Path (Join-Path $aiHome '.claude\skills\alpha\ref\a.md')) -and @(Get-TestQuarantined '.agents\skills\alpha').Count -ge 1 -and @(Get-TestQuarantined '.claude\skills\alpha\ref\a.md').Count -ge 1) ''
 
     Remove-Item -LiteralPath (Join-Path $aiHome '.claude\skills\alpha\user.txt')
 
@@ -306,6 +349,14 @@ try {
     Set-TestAiPolicy '{"collision":"quarantine"}'
     $h = @(Get-AiHealth -Fix)
     Assert-That 'ai: collision=quarantine replaces an unmanaged dir, never a junction' ((Get-Content (Join-Path $aiHome '.claude\skills\taken\SKILL.md') -Raw) -like 'bundle taken*' -and @(Get-TestQuarantined '.claude\skills\taken').Count -ge 1 -and "$((Get-Item -LiteralPath (Join-Path $aiHome '.claude\skills\orca-cli') -Force).LinkType)" -eq 'Junction' -and (Get-Content (Join-Path $aiHome '.agents\skills\orca-real\SKILL.md') -Raw) -like 'orca*') ''
+    $victim = Join-Path $tmp 'victim.txt'
+    Set-Content $victim 'not in the profile' -Encoding ASCII
+    $st = Get-Content $aiState -Raw -Encoding UTF8 | ConvertFrom-Json
+    $st.roots = @(@($st.roots) + @('..\victim.txt', "$victim", '.claude\..\..\victim.txt'))
+    [IO.File]::WriteAllText($aiState, ($st | ConvertTo-Json -Depth 4), $utf8)
+    $h = @(Get-AiHealth -Fix)
+    $st = Get-Content $aiState -Raw -Encoding UTF8 | ConvertFrom-Json
+    Assert-That 'ai: state.json roots outside the profile are ignored, never pruned' ((Test-Path $victim) -and @(Get-TestQuarantined 'victim.txt').Count -eq 0 -and @($st.roots | Where-Object { $_ -like '*victim*' }).Count -eq 0 -and @((Get-TestCheck $h 'ai-collision').Items | Where-Object { $_ -like '*state.json lists*victim*' }).Count -eq 3) ((Get-TestCheck $h 'ai-collision').Items -join ' | ')
     Set-TestAiPolicy '{"collision":"bogus"}'
     Assert-That 'ai: invalid policy fails' ((Get-TestCheck @(Get-AiHealth) 'ai-bundle').Level -eq 'FAIL') ''
     Set-TestAiPolicy '{"_comment":"defaults only"}'

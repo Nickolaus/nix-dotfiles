@@ -6,10 +6,13 @@
 # directory such as .claude/skills/<name>) is one unit. A root is owned once this module has
 # deployed or adopted it; the owned roots and files are recorded in windows-state\ai\state.json.
 # Owned roots are compared byte for byte and repaired by -Fix; a root that left the bundle is
-# moved to quarantine, never deleted. Anything else in the profile is never written: an existing
-# path at a root name that is not owned is a collision (WARN) unless its content is already
-# identical, in which case it is adopted. Junctions and symbolic links are never entered or
-# replaced (Orca links its skills into ~\.claude\skills that way).
+# moved to quarantine, never deleted. For a directory root only the files this module deployed
+# move: files the user added inside stay in place, with the folders that hold them. Anything
+# else in the profile is never written: an existing path at a root name that is not owned is a
+# collision (WARN) unless its content is already identical, in which case it is adopted.
+# Junctions and symbolic links are never entered, moved or replaced, at a root or anywhere below
+# it (Orca links its skills into ~\.claude\skills that way): a managed path that runs through
+# one is a collision.
 #
 # Runs on Windows PowerShell 5.1 (the scheduled task) and PowerShell 7.
 # Keep this file ASCII (Windows PowerShell 5.1 reads BOM-less scripts as ANSI).
@@ -42,12 +45,13 @@ function Write-AiUtf8File([string]$Path, [string]$Text) {
     Move-Item -LiteralPath $tmp -Destination $Path -Force
 }
 
-function ConvertTo-AiRelPath([string]$Rel) {
-    # Manifest roots are forward-slash paths relative to the profile. Refuse anything that could
-    # leave it: absolute paths, drive letters, empty or '..' segments.
+function ConvertTo-AiRelPath([string]$Rel, [string]$Where = 'the bundle manifest') {
+    # Manifest roots are forward-slash paths relative to the profile, state.json entries the same
+    # with backslashes. Refuse anything that could leave it: absolute paths, drive letters, empty
+    # or '..' segments.
     $p = $Rel -replace '/', '\'
-    if (-not $p -or $p.StartsWith('\') -or $p.Contains(':') -or $p.EndsWith('\')) { throw "invalid root '$Rel' in the bundle manifest" }
-    foreach ($seg in $p.Split('\')) { if ($seg -eq '' -or $seg -eq '.' -or $seg -eq '..') { throw "invalid root '$Rel' in the bundle manifest" } }
+    if (-not $p -or $p.StartsWith('\') -or $p.Contains(':') -or $p.EndsWith('\')) { throw "invalid path '$Rel' in $Where" }
+    foreach ($seg in $p.Split('\')) { if ($seg -eq '' -or $seg -eq '.' -or $seg -eq '..') { throw "invalid path '$Rel' in $Where" } }
     $p
 }
 
@@ -74,9 +78,9 @@ function Get-AiReparseAncestor([string]$HomeRoot, [string]$Rel) {
     $null
 }
 
-function Get-AiTreeFiles([string]$Dir) {
-    # Relative paths of every file below $Dir, sorted ordinally. Junctions and symbolic links are
-    # listed as entries and never entered (Get-ChildItem -Recurse follows them on 5.1).
+function Get-AiTreeEntries([string]$Dir) {
+    # Relative paths of every file below $Dir, unsorted. Junctions and symbolic links are listed
+    # as entries and never entered (Get-ChildItem -Recurse follows them on 5.1).
     $out = New-Object System.Collections.Generic.List[string]
     $stack = New-Object System.Collections.Generic.Stack[string]
     $stack.Push('')
@@ -91,23 +95,67 @@ function Get-AiTreeFiles([string]$Dir) {
             else { $out.Add($r) }
         }
     }
-    $arr = $out.ToArray()
+    $out.ToArray()  # unrolled: callers collect with @()
+}
+
+function Test-AiTmpName([string]$Rel) { $Rel.EndsWith($script:TmpSuffix, [StringComparison]::OrdinalIgnoreCase) }
+
+function Get-AiTreeFiles([string]$Dir) {
+    # Get-AiTreeEntries sorted ordinally, without the temporary files of an interrupted copy
+    # (Copy-AiFile, Write-AiUtf8File); Remove-AiTmpLeftovers deletes those.
+    $arr = @(Get-AiTreeEntries $Dir | Where-Object { -not (Test-AiTmpName $_) })
     [Array]::Sort($arr, [StringComparer]::OrdinalIgnoreCase)
     $arr  # unrolled: callers collect with @()
+}
+
+function Remove-AiTmpLeftovers([string]$Dir) {
+    # Deletes the temporary files an interrupted copy left below $Dir: this module's own partial
+    # writes, never a user file (Test-AiTmpName) and never a junction or symbolic link.
+    foreach ($r in @(Get-AiTreeEntries $Dir | Where-Object { Test-AiTmpName $_ })) {
+        $p = Join-Path $Dir $r
+        $a = Get-AiAttributes $p
+        if ($null -eq $a -or ($a -band ([IO.FileAttributes]::ReparsePoint -bor [IO.FileAttributes]::Directory))) { continue }
+        [IO.File]::SetAttributes($p, [IO.FileAttributes]::Normal)
+        [IO.File]::Delete($p)
+    }
+}
+
+function Test-AiTreeHasReparse([string]$Dir) {
+    # True when a junction or symbolic link sits anywhere below $Dir. Such a tree is never moved:
+    # Move-Item across volumes copies through the link and deletes what it points to.
+    foreach ($r in @(Get-AiTreeEntries $Dir)) { if (Test-AiIsReparse (Join-Path $Dir $r)) { return $true } }
+    $false
+}
+
+function Remove-AiEmptyDirs([string]$Dir) {
+    # Deletes $Dir and the folders below it that hold nothing, deepest first. Never enters or
+    # deletes a junction; a folder with any entry left (a user file, a link) stays.
+    foreach ($sub in [IO.Directory]::GetDirectories($Dir)) { if (-not (Test-AiIsReparse $sub)) { Remove-AiEmptyDirs $sub } }
+    if (@([IO.Directory]::GetFileSystemEntries($Dir)).Count -eq 0) { [IO.Directory]::Delete($Dir) }
 }
 
 function Test-AiSameFile([string]$Expected, [string]$Actual) {
     $e = New-Object IO.FileInfo $Expected
     $a = New-Object IO.FileInfo $Actual
     if (-not $a.Exists -or (Test-AiIsReparse $Actual) -or $e.Length -ne $a.Length) { return $false }
-    (Get-FileHash -LiteralPath $Expected -Algorithm SHA256).Hash -eq (Get-FileHash -LiteralPath $Actual -Algorithm SHA256).Hash
+    (Get-AiFileHash $Expected) -eq (Get-AiFileHash $Actual)
+}
+
+function Get-AiFileHash([string]$Path) {
+    # SHA256 through .NET: an unreadable (locked) file throws, which Invoke-AiSync turns into a
+    # finding for that root; Get-FileHash would only write a non-terminating error and return
+    # nothing.
+    $sha = [System.Security.Cryptography.SHA256]::Create()
+    $fs = [IO.File]::Open($Path, [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]::Read)
+    try { [BitConverter]::ToString($sha.ComputeHash($fs)) }
+    finally { $fs.Dispose(); $sha.Dispose() }
 }
 
 function Copy-AiFile([string]$Source, [string]$Destination) {
     # Byte-exact copy. Store files arrive read-only over \\wsl.localhost; an owned copy must stay
     # replaceable, so attributes are reset to Normal.
     $dir = Split-Path -Parent $Destination
-    if (-not (Test-Path -LiteralPath $dir)) { New-Item -ItemType Directory -Force -Path $dir | Out-Null }
+    if (-not (Test-Path -LiteralPath $dir)) { New-Item -ItemType Directory -Force -Path $dir -ErrorAction Stop | Out-Null }
     $tmp = "$Destination$($script:TmpSuffix)"
     if ($null -ne (Get-AiAttributes $tmp)) { [IO.File]::SetAttributes($tmp, [IO.FileAttributes]::Normal) }
     [IO.File]::Copy($Source, $tmp, $true)
@@ -119,13 +167,16 @@ function Copy-AiFile([string]$Source, [string]$Destination) {
     [IO.File]::Move($tmp, $Destination)
 }
 
+function Get-AiQuarantineDir { Get-WsStateDir ("quarantine\{0}\ai" -f (Get-Date -Format 'yyyy-MM-dd')) }
+
 function Move-AiToQuarantine([string]$Path, [string]$Rel) {
     # Never delete: managed files that are replaced or pruned go to the state folder's quarantine.
-    $dst = Join-Path (Get-WsStateDir ("quarantine\{0}\ai" -f (Get-Date -Format 'yyyy-MM-dd'))) $Rel
+    $dst = Join-Path (Get-AiQuarantineDir) $Rel
     if ($null -ne (Get-AiAttributes $dst)) { $dst = '{0}.{1}' -f $dst, (Get-Date -Format 'HHmmssfff') }
     $parent = Split-Path -Parent $dst
-    if (-not (Test-Path -LiteralPath $parent)) { New-Item -ItemType Directory -Force -Path $parent | Out-Null }
-    Move-Item -LiteralPath $Path -Destination $dst -Force
+    if (-not (Test-Path -LiteralPath $parent)) { New-Item -ItemType Directory -Force -Path $parent -ErrorAction Stop | Out-Null }
+    # -ErrorAction Stop: a locked file must fail this root, not continue with a half-done replace.
+    Move-Item -LiteralPath $Path -Destination $dst -Force -ErrorAction Stop
     $dst
 }
 
@@ -157,20 +208,31 @@ function Read-AiManifest([string]$Bundle) {
     }
 }
 
-function Get-AiStatePath { Join-Path (Get-WsStateDir 'ai') 'state.json' }
+# State paths are computed without creating windows-state\ai, so a dry run (the read-only
+# `windows-apply.sh --check`) leaves no trace; the writers create it.
+function Get-AiStatePath { Join-Path (Join-Path (Get-WsStateDir) 'ai') 'state.json' }
 
 function Read-AiState {
     # The owned roots and files of the last -Fix. A missing or corrupt state owns nothing, so
-    # nothing is pruned on a guess; identical content is adopted again on the next -Fix.
+    # nothing is pruned on a guess; identical content is adopted again on the next -Fix. Entries
+    # get the same path validation as manifest roots: one that could leave the profile is never
+    # owned (listed in Invalid), so prune and uninstall cannot act on it.
     $s = $null
     try { $s = Read-WsJson (Get-AiStatePath) } catch { $s = $null }
-    $roots = @(); $files = @()
+    $roots = New-Object System.Collections.Generic.List[string]
+    $files = New-Object System.Collections.Generic.List[string]
+    $invalid = New-Object System.Collections.Generic.List[string]
     if ($null -ne $s) {
         $n = @($s.PSObject.Properties.Name)
-        if ($n -contains 'roots') { $roots = @($s.roots | Where-Object { $_ }) }
-        if ($n -contains 'files') { $files = @($s.files | Where-Object { $_ }) }
+        foreach ($k in @('roots', 'files')) {
+            if ($n -notcontains $k) { continue }
+            foreach ($e in @($s.$k | Where-Object { $_ })) {
+                try { $p = ConvertTo-AiRelPath "$e" 'windows-state\ai\state.json' } catch { $invalid.Add("$e"); continue }
+                if ($k -eq 'roots') { $roots.Add($p) } else { $files.Add($p) }
+            }
+        }
     }
-    [pscustomobject]@{ Roots = $roots; Files = $files }
+    [pscustomobject]@{ Roots = $roots.ToArray(); Files = $files.ToArray(); Invalid = $invalid.ToArray() }
 }
 
 function Write-AiState([string[]]$Roots, [string[]]$Files, [string]$BundleRev) {
@@ -178,6 +240,7 @@ function Write-AiState([string[]]$Roots, [string[]]$Files, [string]$BundleRev) {
         schemaVersion = $script:SchemaVersion; bundleRev = $BundleRev; updated = (Get-Date -Format s)
         roots = @($Roots | Sort-Object -Unique); files = @($Files | Sort-Object -Unique)
     }
+    $null = Get-WsStateDir 'ai'
     Write-AiUtf8File (Get-AiStatePath) ($state | ConvertTo-Json -Depth 4)
 }
 
@@ -201,12 +264,39 @@ function Test-AiSameRoot($Root, [string]$HomeRoot, [string]$BundleHome) {
     if ($null -eq $a) { return $false }
     if ([bool]($a -band [IO.FileAttributes]::Directory) -ne $Root.IsDir) { return $false }
     if (-not $Root.IsDir) { return Test-AiSameFile $Root.Source $dst }
-    $have = @(Get-AiTreeFiles $dst)
+    # Same file list first: a junction inside is an entry of its own and never matches a file
+    # path below it, so nothing is read through a link.
+    $have = @(Get-AiTreeFiles $dst | ForEach-Object { "$($Root.Rel)\$_" })
     if ($have.Count -ne $Root.Files.Count) { return $false }
+    for ($i = 0; $i -lt $have.Count; $i++) { if ($have[$i] -ne $Root.Files[$i]) { return $false } }
     foreach ($f in $Root.Files) {
         if (-not (Test-AiSameFile (Join-Path $BundleHome $f) (Join-Path $HomeRoot $f))) { return $false }
     }
     $true
+}
+
+function Remove-AiOwnedRoot([string]$HomeRoot, [string]$Rel, $OwnedFiles) {
+    # Moves what this module deployed under one owned root to quarantine. A file root moves as a
+    # whole. A directory root moves only the files state.json lists as owned: files the user
+    # added inside stay in place, and so do the folders that still hold them. Nothing below the
+    # root is entered or moved through a junction or symbolic link. The caller has checked the
+    # root and its ancestors (Get-AiReparseAncestor). Returns Quarantine, Moved and Kept.
+    $dst = Join-Path $HomeRoot $Rel
+    $qdir = Join-Path (Get-AiQuarantineDir) $Rel
+    if (-not ((Get-AiAttributes $dst) -band [IO.FileAttributes]::Directory)) {
+        return [pscustomobject]@{ Quarantine = (Move-AiToQuarantine $dst $Rel); Moved = 1; Kept = @() }
+    }
+    Remove-AiTmpLeftovers $dst
+    $moved = 0
+    $kept = New-Object System.Collections.Generic.List[string]
+    foreach ($f in @(Get-AiTreeFiles $dst)) {
+        $full = Join-Path $dst $f
+        $frel = "$Rel\$f"
+        if ($OwnedFiles.Contains($frel) -and -not (Test-AiIsReparse $full)) { $null = Move-AiToQuarantine $full $frel; $moved++ }
+        else { $kept.Add($frel) }
+    }
+    Remove-AiEmptyDirs $dst
+    [pscustomobject]@{ Quarantine = $qdir; Moved = $moved; Kept = $kept.ToArray() }
 }
 
 function Invoke-AiSync {
@@ -226,101 +316,157 @@ function Invoke-AiSync {
     $collisions = New-Object System.Collections.Generic.List[string]
     $newRoots = New-Object System.Collections.Generic.List[string]
     $newFiles = New-Object System.Collections.Generic.List[string]
+    $processed = New-Object 'System.Collections.Generic.HashSet[string]' ([StringComparer]::OrdinalIgnoreCase)
     $desired = @(Get-AiDesiredRoots $Manifest $Bundle $SkipTargets)
     $desiredRels = New-Object 'System.Collections.Generic.HashSet[string]' ([StringComparer]::OrdinalIgnoreCase)
     foreach ($d in $desired) { [void]$desiredRels.Add($d.Rel) }
     $bundleHome = Join-Path $Bundle 'home'
+    foreach ($e in $state.Invalid) { $collisions.Add("windows-state\ai\state.json lists '$e', which is not a path inside the profile (ignored, never pruned)") }
+
+    # Keeps an owned root and its owned files in the next state as they were: used when a root
+    # could not be handled, so a failure never turns owned files into collisions or forgets prunes.
+    $keepRoot = {
+        param([string]$Rel)
+        if (-not $ownedRoots.Contains($Rel) -and $newRoots -notcontains $Rel) { return }
+        if ($newRoots -notcontains $Rel) { $newRoots.Add($Rel) }
+        foreach ($f in $ownedFiles) { if ($f -eq $Rel -or $f.StartsWith("$Rel\", [StringComparison]::OrdinalIgnoreCase)) { $newFiles.Add($f) } }
+    }
 
     try {
         foreach ($d in $desired) {
-            $dst = Join-Path $homeRoot $d.Rel
-            $link = Get-AiReparseAncestor $homeRoot $d.Rel
-            if ($link) {
-                $collisions.Add("$($d.Rel): $link is a junction or symbolic link (left alone)")
-                continue
-            }
-            $owned = $ownedRoots.Contains($d.Rel)
-            $attr = Get-AiAttributes $dst
-            if (-not $owned -and $null -ne $attr) {
-                if (Test-AiSameRoot $d $homeRoot $bundleHome) {
-                    # Identical content (for example after the state file was lost): adopt it.
-                    $newRoots.Add($d.Rel); foreach ($f in $d.Files) { $newFiles.Add($f) }
+            try {
+                $dst = Join-Path $homeRoot $d.Rel
+                $link = Get-AiReparseAncestor $homeRoot $d.Rel
+                if ($link) {
+                    $collisions.Add("$($d.Rel): $link is a junction or symbolic link (left alone)")
                     continue
                 }
-                if ($Collision -eq 'quarantine' -and $Fix) {
-                    $q = Move-AiToQuarantine $dst $d.Rel
-                    $fixed.Add("$($d.Rel): unmanaged content moved to $q")
-                    $attr = $null
-                } else {
-                    $collisions.Add("$($d.Rel) exists and is not managed (left alone; move it away, or set collision to quarantine in ai\ai.json)")
-                    continue
-                }
-            }
-            # From here on the root is ours; record it before writing so an interrupted -Fix
-            # never leaves a half-written root that the next run would see as a collision.
-            $newRoots.Add($d.Rel)
-            if ($null -ne $attr -and ([bool]($attr -band [IO.FileAttributes]::Directory) -ne $d.IsDir)) {
-                if ($Fix) {
-                    $q = Move-AiToQuarantine $dst $d.Rel
-                    $fixed.Add("$($d.Rel): replaced (file/directory mismatch, previous in $q)")
-                } else { $drift.Add("$($d.Rel): is a $(if ($d.IsDir) { 'file' } else { 'directory' }), the bundle has a $(if ($d.IsDir) { 'directory' } else { 'file' })"); continue }
-                $attr = $null
-            }
-            if ($null -eq $attr) {
-                # A root that is not there yet: one finding for the whole root, not one per file.
-                foreach ($f in $d.Files) { $newFiles.Add($f) }
-                if ($Fix) {
-                    foreach ($f in $d.Files) { Copy-AiFile (Join-Path $bundleHome $f) (Join-Path $homeRoot $f) }
-                    $fixed.Add("$($d.Rel): deployed ($($d.Files.Count) file(s))")
-                } else { $drift.Add("$($d.Rel): missing ($($d.Files.Count) file(s))") }
-                continue
-            }
-            foreach ($f in $d.Files) {
-                $newFiles.Add($f)
-                $src = Join-Path $bundleHome $f
-                $target = Join-Path $homeRoot $f
-                $tattr = Get-AiAttributes $target
-                if ($null -eq $tattr) {
-                    if ($Fix) { Copy-AiFile $src $target; $fixed.Add("$f`: created") } else { $drift.Add("$f`: missing") }
-                } elseif (-not (Test-AiSameFile $src $target)) {
-                    if ($Fix) {
-                        $q = Move-AiToQuarantine $target $f
-                        Copy-AiFile $src $target
-                        $fixed.Add("$f`: restored (previous in $q)")
-                    } else { $drift.Add("$f`: differs from the bundle") }
-                }
-            }
-            if ($d.IsDir -and $null -ne (Get-AiAttributes $dst)) {
-                $want = New-Object 'System.Collections.Generic.HashSet[string]' ([StringComparer]::OrdinalIgnoreCase)
-                foreach ($f in $d.Files) { [void]$want.Add($f) }
-                foreach ($have in @(Get-AiTreeFiles $dst | ForEach-Object { "$($d.Rel)\$_" })) {
-                    if ($want.Contains($have)) { continue }
-                    if ($ownedFiles.Contains($have)) {
-                        if ($Fix) { $q = Move-AiToQuarantine (Join-Path $homeRoot $have) $have; $fixed.Add("$have`: pruned (no longer in the bundle, moved to $q)") }
-                        else { $drift.Add("$have`: no longer in the bundle") }
+                $owned = $ownedRoots.Contains($d.Rel)
+                $attr = Get-AiAttributes $dst
+                $isDirNow = $null -ne $attr -and [bool]($attr -band [IO.FileAttributes]::Directory)
+                if (-not $owned -and $null -ne $attr) {
+                    if (Test-AiSameRoot $d $homeRoot $bundleHome) {
+                        # Identical content (for example after the state file was lost): adopt it.
+                        $newRoots.Add($d.Rel); foreach ($f in $d.Files) { $newFiles.Add($f) }
+                        continue
+                    }
+                    if ($Collision -eq 'quarantine' -and $Fix -and -not ($isDirNow -and (Test-AiTreeHasReparse $dst))) {
+                        $q = Move-AiToQuarantine $dst $d.Rel
+                        $fixed.Add("$($d.Rel): unmanaged content moved to $q")
+                        $attr = $null
                     } else {
-                        $collisions.Add("$have`: unmanaged file inside a managed directory (left alone)")
+                        $why = if ($isDirNow -and $Collision -eq 'quarantine' -and (Test-AiTreeHasReparse $dst)) { 'it contains a junction or symbolic link, so it is never moved' } else { 'move it away, or set collision to quarantine in ai\ai.json' }
+                        $collisions.Add("$($d.Rel) exists and is not managed (left alone; $why)")
+                        continue
                     }
                 }
+                # From here on the root is ours; record it before writing so an interrupted -Fix
+                # never leaves a half-written root that the next run would see as a collision.
+                $newRoots.Add($d.Rel)
+                if ($Fix) {
+                    if ($null -ne $attr -and $isDirNow) { Remove-AiTmpLeftovers $dst }
+                    $tmpLeft = "$dst$($script:TmpSuffix)"
+                    $ta = Get-AiAttributes $tmpLeft
+                    if ($null -ne $ta -and -not ($ta -band ([IO.FileAttributes]::ReparsePoint -bor [IO.FileAttributes]::Directory))) {
+                        [IO.File]::SetAttributes($tmpLeft, [IO.FileAttributes]::Normal); [IO.File]::Delete($tmpLeft)
+                    }
+                }
+                if ($null -ne $attr -and $isDirNow -ne $d.IsDir) {
+                    if (-not $Fix) { $drift.Add("$($d.Rel): is a $(if ($d.IsDir) { 'file' } else { 'directory' }), the bundle has a $(if ($d.IsDir) { 'directory' } else { 'file' })"); continue }
+                    if ($isDirNow -and (Test-AiTreeHasReparse $dst)) {
+                        & $keepRoot $d.Rel
+                        $collisions.Add("$($d.Rel): is a directory holding a junction or symbolic link, the bundle has a file (left alone)")
+                        continue
+                    }
+                    $q = Move-AiToQuarantine $dst $d.Rel
+                    $fixed.Add("$($d.Rel): replaced (file/directory mismatch, previous in $q)")
+                    $attr = $null
+                }
+                if ($null -eq $attr) {
+                    # A root that is not there yet: one finding for the whole root, not one per file.
+                    foreach ($f in $d.Files) { $newFiles.Add($f) }
+                    if ($Fix) {
+                        foreach ($f in $d.Files) { Copy-AiFile (Join-Path $bundleHome $f) (Join-Path $homeRoot $f) }
+                        $fixed.Add("$($d.Rel): deployed ($($d.Files.Count) file(s))")
+                    } else { $drift.Add("$($d.Rel): missing ($($d.Files.Count) file(s))") }
+                    continue
+                }
+                foreach ($f in $d.Files) {
+                    # Every path component below the profile, not just the root: a junction inside
+                    # an owned directory would otherwise let a compare, quarantine or copy reach
+                    # files outside the profile.
+                    $flink = Get-AiReparseAncestor $homeRoot $f
+                    if ($flink) {
+                        if ($ownedFiles.Contains($f)) { $newFiles.Add($f) }
+                        $collisions.Add("$f`: $flink is a junction or symbolic link (left alone)")
+                        continue
+                    }
+                    $newFiles.Add($f)
+                    $src = Join-Path $bundleHome $f
+                    $target = Join-Path $homeRoot $f
+                    $tattr = Get-AiAttributes $target
+                    if ($null -eq $tattr) {
+                        if ($Fix) { Copy-AiFile $src $target; $fixed.Add("$f`: created") } else { $drift.Add("$f`: missing") }
+                    } elseif (-not (Test-AiSameFile $src $target)) {
+                        if ($Fix) {
+                            $q = Move-AiToQuarantine $target $f
+                            Copy-AiFile $src $target
+                            $fixed.Add("$f`: restored (previous in $q)")
+                        } else { $drift.Add("$f`: differs from the bundle") }
+                    }
+                }
+                if ($d.IsDir -and $null -ne (Get-AiAttributes $dst)) {
+                    $want = New-Object 'System.Collections.Generic.HashSet[string]' ([StringComparer]::OrdinalIgnoreCase)
+                    foreach ($f in $d.Files) { [void]$want.Add($f) }
+                    foreach ($have in @(Get-AiTreeFiles $dst | ForEach-Object { "$($d.Rel)\$_" })) {
+                        if ($want.Contains($have)) { continue }
+                        $full = Join-Path $homeRoot $have
+                        if (Test-AiIsReparse $full) {
+                            $collisions.Add("$have`: junction or symbolic link inside a managed directory (left alone)")
+                        } elseif ($ownedFiles.Contains($have)) {
+                            if ($Fix) { $q = Move-AiToQuarantine $full $have; $fixed.Add("$have`: pruned (no longer in the bundle, moved to $q)") }
+                            else { $newFiles.Add($have); $drift.Add("$have`: no longer in the bundle") }
+                        } else {
+                            $collisions.Add("$have`: unmanaged file inside a managed directory (left alone)")
+                        }
+                    }
+                }
+            } catch {
+                & $keepRoot $d.Rel
+                $drift.Add("$($d.Rel): could not be checked or repaired, retried on the next run ($($_.Exception.Message))")
+            } finally {
+                [void]$processed.Add($d.Rel)
             }
         }
 
         # Owned roots the bundle (or the deploy policy) no longer has: prune to quarantine.
         foreach ($r in @($ownedRoots)) {
             if ($desiredRels.Contains($r)) { continue }
-            $dst = Join-Path $homeRoot $r
-            if ($null -eq (Get-AiAttributes $dst)) { continue }
-            $link = Get-AiReparseAncestor $homeRoot $r
-            if ($link) { $collisions.Add("$r`: $link is a junction or symbolic link now (no longer managed, left alone)"); continue }
-            if ($Fix) {
-                $q = Move-AiToQuarantine $dst $r
-                $fixed.Add("$r`: pruned (no longer in the bundle, moved to $q)")
-            } else {
-                $drift.Add("$r`: no longer in the bundle")
+            try {
+                $dst = Join-Path $homeRoot $r
+                if ($null -eq (Get-AiAttributes $dst)) { continue }
+                $link = Get-AiReparseAncestor $homeRoot $r
+                if ($link) { $collisions.Add("$r`: $link is a junction or symbolic link now (no longer managed, left alone)"); continue }
+                if ($Fix) {
+                    $p = Remove-AiOwnedRoot $homeRoot $r $ownedFiles
+                    $kept = if ($p.Kept.Count) { "; $($p.Kept.Count) unmanaged file(s) kept in place" } else { '' }
+                    $fixed.Add("$r`: pruned (no longer in the bundle, moved to $($p.Quarantine)$kept)")
+                } else {
+                    $drift.Add("$r`: no longer in the bundle")
+                }
+            } catch {
+                & $keepRoot $r
+                $drift.Add("$r`: could not be pruned, retried on the next run ($($_.Exception.Message))")
+            } finally {
+                [void]$processed.Add($r)
             }
         }
     } finally {
-        if ($Fix) { Write-AiState $newRoots.ToArray() $newFiles.ToArray() $Manifest.RepoRev }
+        if ($Fix) {
+            # Roots an unexpected error left unvisited stay owned exactly as before.
+            foreach ($r in @($ownedRoots)) { if (-not $processed.Contains($r)) { & $keepRoot $r } }
+            Write-AiState $newRoots.ToArray() $newFiles.ToArray() $Manifest.RepoRev
+        }
     }
     [pscustomobject]@{ Drift = $drift.ToArray(); Fixed = $fixed.ToArray(); Collisions = $collisions.ToArray() }
 }
@@ -381,7 +527,7 @@ function Invoke-AiClaude([string]$Cli, [string[]]$Arguments) {
     [pscustomobject]@{ ExitCode = $p.ExitCode; Output = ("$($out.Result)$($err.Result)").Trim() }
 }
 
-function Get-AiClaudeMcpStatePath { Join-Path (Get-WsStateDir 'ai') 'claude-mcp.json' }
+function Get-AiClaudeMcpStatePath { Join-Path (Join-Path (Get-WsStateDir) 'ai') 'claude-mcp.json' }
 
 function Read-AiClaudeMcpState {
     # name -> SHA256 of the JSON last registered under that name by this module.
@@ -395,6 +541,7 @@ function Read-AiClaudeMcpState {
 }
 
 function Write-AiClaudeMcpState($Map) {
+    $null = Get-WsStateDir 'ai'
     Write-AiUtf8File (Get-AiClaudeMcpStatePath) ([ordered]@{ schemaVersion = $script:SchemaVersion; servers = [pscustomobject]$Map } | ConvertTo-Json -Depth 4)
 }
 
@@ -539,21 +686,35 @@ function Get-AiHealth([switch]$Fix) {
 }
 
 function Uninstall-AiFiles {
-    # Moves every owned root to quarantine and forgets them; unmanaged paths stay untouched.
+    # Moves what this module deployed to quarantine and forgets it; unmanaged paths stay
+    # untouched. A file root moves as a whole; a directory root moves only its owned files, so
+    # files the user added inside one stay in place with their folders (Remove-AiOwnedRoot).
+    # A root that cannot be moved now stays in state.json, so re-running the uninstall retries it.
     $homeRoot = Get-AiHomeRoot
     $state = Read-AiState
-    $kept = New-Object System.Collections.Generic.List[string]
-    foreach ($r in $state.Roots) {
-        $rel = $r -replace '/', '\'
-        $dst = Join-Path $homeRoot $rel
-        if ($null -eq (Get-AiAttributes $dst)) { continue }
-        $link = Get-AiReparseAncestor $homeRoot $rel
-        if ($link) { $kept.Add("$rel ($link is a junction or symbolic link, left alone)"); continue }
-        $q = Move-AiToQuarantine $dst $rel
-        [pscustomobject]@{ Root = $rel; Quarantine = $q }
+    $ownedFiles = New-Object 'System.Collections.Generic.HashSet[string]' ([StringComparer]::OrdinalIgnoreCase)
+    foreach ($f in $state.Files) { [void]$ownedFiles.Add($f) }
+    $warnings = New-Object System.Collections.Generic.List[string]
+    $leftRoots = New-Object System.Collections.Generic.List[string]
+    $leftFiles = New-Object System.Collections.Generic.List[string]
+    foreach ($e in $state.Invalid) { $warnings.Add("state.json lists '$e', which is not a path inside the profile (ignored)") }
+    foreach ($rel in $state.Roots) {
+        try {
+            $dst = Join-Path $homeRoot $rel
+            if ($null -eq (Get-AiAttributes $dst)) { continue }
+            $link = Get-AiReparseAncestor $homeRoot $rel
+            if ($link) { $warnings.Add("$rel ($link is a junction or symbolic link, left alone)"); continue }
+            $p = Remove-AiOwnedRoot $homeRoot $rel $ownedFiles
+            if ($p.Kept.Count) { $warnings.Add("$rel`: $($p.Kept.Count) file(s) not deployed by nix-dotfiles kept in place: $($p.Kept -join ', ')") }
+            [pscustomobject]@{ Root = $rel; Quarantine = $p.Quarantine }
+        } catch {
+            $leftRoots.Add($rel)
+            foreach ($f in $state.Files) { if ($f -eq $rel -or $f.StartsWith("$rel\", [StringComparison]::OrdinalIgnoreCase)) { $leftFiles.Add($f) } }
+            $warnings.Add("$rel could not be moved ($($_.Exception.Message)); still owned, re-run the uninstall")
+        }
     }
-    Write-AiState @() @() ''
-    foreach ($k in $kept) { Write-Warning "AI uninstall: $k" }
+    Write-AiState $leftRoots.ToArray() $leftFiles.ToArray() ''
+    foreach ($w in $warnings) { Write-Warning "AI uninstall: $w" }
     # Claude Code MCP servers this module registered (sidecar only).
     if ((Read-AiClaudeMcpState).Count) {
         $m = Sync-AiClaudeMcp -Desired ([ordered]@{}) -Fix
