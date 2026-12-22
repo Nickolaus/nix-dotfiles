@@ -26,7 +26,7 @@ $tmp = Join-Path ([IO.Path]::GetTempPath()) ("nix-dotfiles-test-" + [guid]::NewG
 $regKey = "HKCU:\Software\nix-dotfiles-test-$PID"
 $savedHost = $env:NIX_DOTFILES_WINDOWS_HOST
 $savedState = $env:NIX_DOTFILES_WINDOWS_STATE
-$aiEnvNames = 'NIX_DOTFILES_WINDOWS_AI_HOME', 'NIX_DOTFILES_WINDOWS_AI_BUNDLE', 'NIX_DOTFILES_WINDOWS_AI_CLAUDE', 'NIX_DOTFILES_WINDOWS_AI_CLAUDE_PROCESS', 'FAKE_CLAUDE_DB'
+$aiEnvNames = 'NIX_DOTFILES_WINDOWS_INSTALL', 'NIX_DOTFILES_WINDOWS_AI_HOME', 'NIX_DOTFILES_WINDOWS_AI_BUNDLE', 'NIX_DOTFILES_WINDOWS_AI_CLAUDE', 'NIX_DOTFILES_WINDOWS_AI_CLAUDE_PROCESS', 'FAKE_CLAUDE_DB'
 $savedAiEnv = @{}
 foreach ($n in $aiEnvNames) { $savedAiEnv[$n] = [Environment]::GetEnvironmentVariable($n) }
 try {
@@ -385,6 +385,33 @@ public static class FakeClaude {
     $st = Get-Content $aiState -Raw -Encoding UTF8 | ConvertFrom-Json
     $left = @(Get-ChildItem -LiteralPath $aiHome -Recurse -File -Force | ForEach-Object { $_.FullName.Substring($aiHome.Length + 1) })
     Assert-That 'ai: uninstall quarantines owned roots only' ($u.Count -ge 4 -and @($st.roots).Count -eq 0 -and -not (Test-Path $claudeMd) -and (Test-Path (Join-Path $aiHome '.claude\settings.json')) -and (Test-Path (Join-Path $aiHome '.codex\config.toml')) -and "$((Get-Item -LiteralPath (Join-Path $aiHome '.claude\skills\orca-cli') -Force).LinkType)" -eq 'Junction' -and @($left | Where-Object { $_ -like '.claude\skills\alpha*' -or $_ -like '.codex\AGENTS.md' }).Count -eq 0) ($left -join ', ')
+
+    # install.ps1 -AiBundle / -Uninstall against a test install root (no scheduled task operations).
+    $testInstall = Join-Path $tmp 'install'
+    $env:NIX_DOTFILES_WINDOWS_INSTALL = $testInstall
+    $installPs1 = Join-Path $repoRoot 'install.ps1'
+    # Continue: Windows PowerShell 5.1 turns the child's stderr into error records.
+    $runInstall = { param([string[]]$Extra) $ErrorActionPreference = 'Continue'; & $shellExe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File $installPs1 -Source $tmp -HostName testhost -Rev abc1234 -NoTask -NoApply @Extra *>&1 | Out-String }
+    $out = & $runInstall @('-AiBundle', $aiBundle)
+    $instManifest = Join-Path $testInstall 'ai-bundle\manifest.json'
+    Assert-That 'install: -AiBundle mirrors the bundle, files writable' ((Test-Path $instManifest) -and -not (Get-Item (Join-Path $testInstall 'ai-bundle\home\.claude\CLAUDE.md')).IsReadOnly) $out
+    $out = & $runInstall @()
+    Assert-That 'install: without -AiBundle the installed bundle stays, with a warning' ((Test-Path $instManifest) -and $out -match 'keeping the installed AI bundle') $out
+    $wrong = Join-Path $tmp 'wrongbundle'
+    robocopy $aiBundle $wrong /E /A-:R /NFL /NDL /NJH /NJS /NP | Out-Null
+    $global:LASTEXITCODE = 0
+    [IO.File]::WriteAllText((Join-Path $wrong 'manifest.json'), ([IO.File]::ReadAllText((Join-Path $wrong 'manifest.json')) -replace '"testhost"', '"otherhost"'), $utf8)
+    $out = & $runInstall @('-AiBundle', $wrong)
+    Assert-That 'install: bundle for another host is refused' ($out -match "is for host 'otherhost'" -and (Get-Content $instManifest -Raw) -match 'testhost') $out
+    $env:NIX_DOTFILES_WINDOWS_AI_BUNDLE = $null
+    & $shellExe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File (Join-Path $testInstall 'modules\Test-WindowsHealth.ps1') -Quiet -Only ai -Fix -ReportName aiinstalled
+    $rep = Get-Content (Join-Path $env:NIX_DOTFILES_WINDOWS_STATE 'reports\aiinstalled.json') -Raw -Encoding UTF8 | ConvertFrom-Json
+    $levels = @($rep.results | Where-Object Feature -eq 'ai' | ForEach-Object { "$($_.Check)=$($_.Level)" }) -join ','
+    Assert-That 'install: installed runner deploys from the installed bundle, revisions match' ((Test-Path $claudeMd) -and $levels -match 'ai-bundle=PASS' -and $levels -match 'ai-bundle-stale=PASS') $levels
+    $env:NIX_DOTFILES_WINDOWS_AI_BUNDLE = $aiBundle
+    $out = & $runInstall @('-Uninstall')
+    Assert-That 'install: -Uninstall quarantines AI files, removes the install root' (-not (Test-Path $testInstall) -and -not (Test-Path $claudeMd) -and @(Get-TestQuarantined '.claude\CLAUDE.md').Count -ge 2 -and (Test-Path (Join-Path $aiHome '.codex\config.toml'))) $out
+    $env:NIX_DOTFILES_WINDOWS_INSTALL = $null
 
     # --- Runner: crash isolation, corrupt previous report, host-config warning
     $shell = (Get-Process -Id $PID).Path

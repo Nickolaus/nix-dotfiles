@@ -9,6 +9,9 @@
        Mutable state stays in %LOCALAPPDATA%\nix-dotfiles\windows-state.
     3. Registers the scheduled task 'nix-dotfiles-windows-health' (normal rights; at logon and weekly,
        catch-up when a run was missed) unless -NoTask.
+    3a. With -AiBundle, mirrors the Nix-built AI bundle (nix build .#windows-ai-bundle-<host>) to
+       <install root>\ai-bundle; without it, the previously installed bundle stays (with a warning).
+       The bundle is only built in WSL, so the GitHub one-liner never changes it.
     4. Applies the declared state once (Test-WindowsHealth.ps1 -Fix) unless -NoApply.
     Without hosts\<host>\windows, steps 3 and 4 are skipped unless -AllowDefaults: an undeclared machine
     is never changed silently. No administrator rights needed. Idempotent: run it again to update.
@@ -27,8 +30,15 @@
     Do not run the health check with -Fix after installing.
 .PARAMETER AllowDefaults
     Register the task and apply even when the host has no config (module defaults only).
+.PARAMETER AiBundle
+    Folder of a Windows AI bundle to install (scripts/windows-apply.sh builds it and passes it). Its
+    manifest.json must be for -HostName.
 .PARAMETER Uninstall
-    Remove the scheduled task and the installed files. State is kept.
+    Remove the scheduled task and the installed files; AI files deployed into the profile are moved to
+    the quarantine folder (only those the state lists as owned). State is kept.
+.NOTES
+    NIX_DOTFILES_WINDOWS_INSTALL overrides the install root and disables every scheduled-task
+    operation (tests only).
 .EXAMPLE
     # One-liner on any Windows machine (Windows PowerShell or PowerShell 7):
     irm https://raw.githubusercontent.com/Nickolaus/nix-dotfiles/main/install.ps1 | iex
@@ -49,6 +59,7 @@ param(
     [switch]$NoTask,
     [switch]$NoApply,
     [switch]$AllowDefaults,
+    [string]$AiBundle,
     [switch]$Uninstall
 )
 # Keep this file ASCII: it also runs through `irm | iex` and on Windows PowerShell 5.1.
@@ -59,16 +70,18 @@ param(
     $ErrorActionPreference = 'Stop'
     $repo = 'Nickolaus/nix-dotfiles'
     $taskName = 'nix-dotfiles-windows-health'
-    $installRoot = Join-Path $env:LOCALAPPDATA 'nix-dotfiles\windows'
+    $installRoot = if ($env:NIX_DOTFILES_WINDOWS_INSTALL) { $env:NIX_DOTFILES_WINDOWS_INSTALL } else { Join-Path $env:LOCALAPPDATA 'nix-dotfiles\windows' }
     $staging = "$installRoot.new"
     $retired = "$installRoot.old"
+    # A test install root never touches the real scheduled task.
+    $manageTask = -not $env:NIX_DOTFILES_WINDOWS_INSTALL
     $stateRoot = if ($env:NIX_DOTFILES_WINDOWS_STATE) { $env:NIX_DOTFILES_WINDOWS_STATE } else { Join-Path $env:LOCALAPPDATA 'nix-dotfiles\windows-state' }
     $winPS = Join-Path $env:WINDIR 'System32\WindowsPowerShell\v1.0\powershell.exe'
 
     function Write-Step([string]$Text) { Write-Host "==> $Text" -ForegroundColor Cyan }
 
-    function Invoke-Mirror([string]$From, [string]$To) {
-        robocopy $From $To /MIR /NFL /NDL /NJH /NJS /NP /R:1 /W:1 | Out-Null
+    function Invoke-Mirror([string]$From, [string]$To, [string[]]$Extra = @()) {
+        robocopy $From $To /MIR /NFL /NDL /NJH /NJS /NP /R:1 /W:1 @Extra | Out-Null
         if ($LASTEXITCODE -ge 8) { throw "robocopy $From -> $To failed with exit code $LASTEXITCODE" }
         $global:LASTEXITCODE = 0
     }
@@ -84,8 +97,23 @@ param(
         if ($dirty) { "$r-dirty" } else { "$r" }
     }
 
+    function Read-AiBundleManifest([string]$Dir) {
+        $m = Join-Path $Dir 'manifest.json'
+        if (-not (Test-Path -LiteralPath $m)) { throw "No manifest.json in AI bundle $Dir" }
+        $j = [IO.File]::ReadAllText($m) | ConvertFrom-Json
+        if ($j.schemaVersion -ne 1) { throw "AI bundle $Dir has schemaVersion $($j.schemaVersion), expected 1" }
+        $j
+    }
+
     if ($Uninstall) {
-        if (Get-ScheduledTask -TaskName $taskName -ErrorAction SilentlyContinue) {
+        # AI files in the profile first, with the installed module (it knows what it owns).
+        $aiModule = Join-Path $installRoot 'modules\ai\Ai.psm1'
+        if (Test-Path -LiteralPath $aiModule) {
+            Import-Module (Join-Path $installRoot 'modules\WindowsSetup.psm1') -Force
+            Import-Module $aiModule -Force
+            foreach ($q in @(Uninstall-AiFiles)) { Write-Step "Moved $($q.Root) to $(if ($q.Quarantine) { $q.Quarantine } else { 'nowhere (unregistered)' })" }
+        }
+        if ($manageTask -and (Get-ScheduledTask -TaskName $taskName -ErrorAction SilentlyContinue)) {
             Unregister-ScheduledTask -TaskName $taskName -Confirm:$false -ErrorAction Stop
             Write-Step "Removed scheduled task $taskName"
         }
@@ -135,6 +163,21 @@ param(
         $hostTarget = Join-Path $staging 'host'
         if ($declared) { Invoke-Mirror $hostDir $hostTarget }
         else { New-Item -ItemType Directory -Path $hostTarget | Out-Null }
+        # 2a. AI bundle: part of the staged tree, replaced only when a new one is given.
+        $aiTarget = Join-Path $installRoot 'ai-bundle'
+        $aiStaged = Join-Path $staging 'ai-bundle'
+        if ($AiBundle) {
+            $m = Read-AiBundleManifest $AiBundle
+            if ("$($m.host)" -ne $HostName) { throw "AI bundle $AiBundle is for host '$($m.host)', not '$HostName'" }
+            Write-Step "Installing AI bundle (rev $($m.repoRev)) to $aiTarget"
+            # Nix store files are read-only: clear the attribute so the installed copy stays replaceable.
+            Invoke-Mirror $AiBundle $aiStaged @('/A-:R')
+        } elseif (Test-Path -LiteralPath (Join-Path $aiTarget 'manifest.json')) {
+            $old = Read-AiBundleManifest $aiTarget
+            Write-Warning ("No -AiBundle: keeping the installed AI bundle (rev $($old.repoRev)). " +
+                'Only scripts/windows-apply.sh in WSL builds a new one.')
+            Invoke-Mirror $aiTarget $aiStaged
+        }
         [ordered]@{ hostName = $HostName; source = $origin; rev = $rev; installedAt = (Get-Date -Format s) } |
             ConvertTo-Json | Set-Content -LiteralPath (Join-Path $staging 'install.json') -Encoding UTF8
         if (Test-Path -LiteralPath $installRoot) {
@@ -152,7 +195,7 @@ param(
         $converge = $declared -or $AllowDefaults
         if (-not $converge) {
             # A task left from an earlier install would keep running -Fix with defaults only: remove it.
-            if (Get-ScheduledTask -TaskName $taskName -ErrorAction SilentlyContinue) {
+            if ($manageTask -and (Get-ScheduledTask -TaskName $taskName -ErrorAction SilentlyContinue)) {
                 Unregister-ScheduledTask -TaskName $taskName -Confirm:$false -ErrorAction Stop
                 Write-Step "Removed existing scheduled task $taskName (host is not declared)"
             }
@@ -161,7 +204,7 @@ param(
         }
 
         # 3. Scheduled task: Windows PowerShell 5.1 (always present), normal rights, headless, never prompts.
-        if ($converge -and -not $NoTask) {
+        if ($converge -and -not $NoTask -and $manageTask) {
             Write-Step "Registering scheduled task $taskName"
             $runner = Join-Path $installRoot 'modules\Test-WindowsHealth.ps1'
             $user = [Security.Principal.WindowsIdentity]::GetCurrent().Name
