@@ -161,6 +161,56 @@ let
         "$@"
     '';
 
+  platformType = types.enum aiAgentsLib.platforms;
+
+  # Store-free launch recipe, filled in by aiAgentsLib.mkNpxCommand / mkUvxCommand next to the
+  # store-pinned command/args; see windowsStdioCommand in ai-agents-lib.nix.
+  mcpLauncherType = types.submodule ({ ... }: {
+    options = {
+      kind = mkOption {
+        type = types.enum [ "npx" "uvx" "exe" ];
+        default = "exe";
+        description = "How the server is started without the Nix store: an npm package through npx, a PyPI package through uvx, or an executable already on PATH.";
+      };
+
+      package = mkOption {
+        type = types.nullOr types.str;
+        default = null;
+        description = "npm or PyPI package name (npx and uvx launchers).";
+      };
+
+      version = mkOption {
+        type = types.nullOr types.str;
+        default = null;
+        description = "Exact package version (npx and uvx launchers); see aiAgentsLib.mcpPackageVersions.";
+      };
+
+      executable = mkOption {
+        type = types.nullOr types.str;
+        default = null;
+        description = "Executable the uvx launcher runs from the package, or the PATH executable of an exe launcher.";
+      };
+
+      extras = mkOption {
+        type = types.listOf types.str;
+        default = [ ];
+        description = "Python package extras (uvx launcher).";
+      };
+
+      withPackages = mkOption {
+        type = types.listOf types.str;
+        default = [ ];
+        description = "Additional requirement specs passed as uvx --with.";
+      };
+
+      args = mkOption {
+        type = types.listOf types.str;
+        default = [ ];
+        description = "Server arguments after the package or executable.";
+      };
+    };
+  });
+
   mcpServerTargetOverrideType = types.submodule ({ ... }: {
     options = {
       type = mkOption {
@@ -311,6 +361,27 @@ let
         description = "Agent clients that should receive this MCP definition.";
       };
 
+      launcher = mkOption {
+        type = types.nullOr mcpLauncherType;
+        default = null;
+        description = ''
+          Store-free launch recipe for stdio servers, set by aiAgentsLib.mkNpxCommand and
+          mkUvxCommand. Renderers for hosts with a Nix store ignore it and use `command`/`args`;
+          the native Windows renderer (home/features/ai/windows-bundle.nix) uses only this.
+        '';
+      };
+
+      platforms = mkOption {
+        type = types.listOf platformType;
+        default = aiAgentsLib.platforms;
+        description = ''
+          Platforms this server may be rendered for. The renderers of a host with a Nix store
+          are scoped by `targets` alone, so a server with non-empty `targets` must list that
+          host's own platform (asserted). `windows` decides whether the native Windows bundle
+          may carry it, which requires a `launcher` for stdio servers.
+        '';
+      };
+
       targetOverrides = mkOption {
         # One override block per client, generated from the client list so a new client
         # cannot end up with a `targets` entry its renderer cannot customize.
@@ -454,6 +525,8 @@ in
             version = mcpPackageVersions.npm.puppeteer;
           } // {
           isolateWorkingDirectory = true;
+          # The isolated working directory is a POSIX launcher script (renderStdioCommand).
+          platforms = [ "linux" "darwin" ];
           targets = [ ];
         };
         # JS-capable crawling and extraction -- not natively registered. It is
@@ -463,6 +536,8 @@ in
           type = "sse";
           url = config.aiAgents.crawl4ai.mcpSseUrl;
           bearerTokenEnvVar = config.aiAgents.crawl4ai.apiTokenEnvVar;
+          # The loopback server is started by a Nix-provided helper (crawl4ai-server).
+          platforms = [ "linux" "darwin" ];
           targets = [ ];
         };
         fetch = mkUvxMcpServer {
@@ -506,6 +581,8 @@ in
           # documented per-project stdio MCP config path in this repo's other
           # native entries, so it's left out here too, same as elsewhere.
           command = "${codebaseMemoryScopedWrapper}";
+          # The scoping wrapper is a bash script around a Nix-installed binary.
+          platforms = [ "linux" "darwin" ];
           targets = [ "codex" "claude" "vibe" "opencode" "pi" ];
         };
         headroom = mkUvxMcpServer {
@@ -517,6 +594,10 @@ in
           executable = "headroom";
           extras = [ "mcp" "proxy" ];
           args = [ "mcp" "serve" ];
+        } // {
+          # Pairs with the supervised compression proxy (home/features/ai/headroom.nix), which
+          # only a Nix host runs.
+          platforms = [ "linux" "darwin" ];
         };
         # Heaviest tool surface + slowest startup (LSP indexing) of any server
         # here -- only valuable during active code-navigation sessions, not
@@ -531,6 +612,8 @@ in
           command = "serena";
           args = [ "start-mcp-server" "--project-from-cwd" "--context=codex" "--open-web-dashboard" "False" ];
           startupTimeoutSec = 15;
+          # `serena` is the Nix package from the serena flake input (home/features/ai/serena.nix).
+          platforms = [ "linux" "darwin" ];
           targets = [ ];
           targetOverrides = {
             claude.args = [ "start-mcp-server" "--context=claude-code" "--project-from-cwd" "--open-web-dashboard" "False" ];
@@ -555,6 +638,8 @@ in
           command = "${pyghidraMcpWrapper}";
           # First launch resolves the uvx environment and starts a JVM.
           startupTimeoutSec = 30;
+          # The wrapper exports the Nix ghidra and JDK store paths.
+          platforms = [ "linux" "darwin" ];
           targets = [ ];
         };
       };
@@ -799,6 +884,47 @@ in
             {
               assertion = server.type != "sse";
               message = "aiAgents.mcpServers.${name}: pi rejects the legacy SSE transport; use type = \"http\" or remove \"pi\" from its targets.";
+            }
+          ])
+        config.aiAgents.mcpServers)
+      # The renderers of this host filter by `targets` only, so `platforms` has to agree with
+      # them instead of being silently ignored.
+      ++ lib.mapAttrsToList
+        (name: server: {
+          assertion = server.targets == [ ] || builtins.elem aiAgentsLib.hostPlatformName server.platforms;
+          message = "aiAgents.mcpServers.${name}.platforms must include \"${aiAgentsLib.hostPlatformName}\" while aiAgents.mcpServers.${name}.targets is non-empty: this host renders every targeted server.";
+        })
+        config.aiAgents.mcpServers
+      # A server that may reach native Windows needs a form Windows can run: no store path, no
+      # POSIX launcher script, no per-target command that only a Nix host can resolve.
+      ++ lib.concatLists (lib.mapAttrsToList
+        (name: server:
+          let
+            l = server.launcher;
+            overridden = builtins.filter
+              (target: server.targetOverrides.${target}.command != null || server.targetOverrides.${target}.args != null)
+              aiAgentsLib.windowsClientTargets;
+          in
+          lib.optionals (server.type == "stdio" && builtins.elem "windows" server.platforms) [
+            {
+              assertion = l != null;
+              message = "aiAgents.mcpServers.${name}.launcher must be set (use aiAgentsLib.mkNpxCommand or mkUvxCommand) because aiAgents.mcpServers.${name}.platforms includes \"windows\"; otherwise remove \"windows\" from its platforms.";
+            }
+            {
+              assertion = l == null || (if l.kind == "exe" then l.executable != null else l.package != null && l.version != null);
+              message = "aiAgents.mcpServers.${name}.launcher needs package and version (npx, uvx) or executable (exe).";
+            }
+            {
+              assertion = l == null || l.kind != "uvx" || l.executable != null;
+              message = "aiAgents.mcpServers.${name}.launcher.executable must be set for a uvx launcher.";
+            }
+            {
+              assertion = !server.isolateWorkingDirectory && server.workingDirectory == null;
+              message = "aiAgents.mcpServers.${name}: isolateWorkingDirectory and workingDirectory need the POSIX launcher script; remove \"windows\" from aiAgents.mcpServers.${name}.platforms.";
+            }
+            {
+              assertion = overridden == [ ];
+              message = "aiAgents.mcpServers.${name}.targetOverrides.{${lib.concatStringsSep "," overridden}}.command/args must stay unset while aiAgents.mcpServers.${name}.platforms includes \"windows\": the Windows renderer starts the server from `launcher` only.";
             }
           ])
         config.aiAgents.mcpServers)

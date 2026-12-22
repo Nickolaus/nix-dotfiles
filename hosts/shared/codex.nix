@@ -138,12 +138,7 @@ let
     # No `Co-authored-by: Codex` trailer on commits Codex creates.
     commit_attribution = "";
 
-    shell_environment_policy.exclude = [
-      "GH_TOKEN"
-      "GITHUB_TOKEN"
-      "GITHUB_PERSONAL_ACCESS_TOKEN"
-      "CODEX_GITHUB_TOKEN"
-    ];
+    shell_environment_policy.exclude = aiAgentsLib.codexShellEnvExclude;
 
     mcp_servers =
       lib.mapAttrs renderCodexMcpServer enabledMcpServers;
