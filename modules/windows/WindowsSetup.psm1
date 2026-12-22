@@ -2,6 +2,8 @@
 # Runs on Windows PowerShell 5.1 (what the scheduled task uses) and PowerShell 7.
 # Keep this file ASCII: Windows PowerShell 5.1 reads BOM-less scripts as ANSI.
 Set-StrictMode -Version Latest
+# Modules do not inherit the caller's script-scope preference: without this, interactive runs continue past errors.
+$ErrorActionPreference = 'Stop'
 
 $script:ModulesRoot = $PSScriptRoot
 
@@ -14,7 +16,11 @@ function Get-WsHostName {
     if ($env:NIX_DOTFILES_WINDOWS_HOST) { return $env:NIX_DOTFILES_WINDOWS_HOST }
     $info = Join-Path (Get-WsInstallRoot) 'install.json'
     if (Test-Path -LiteralPath $info) {
-        return (Get-Content -LiteralPath $info -Raw -Encoding UTF8 | ConvertFrom-Json).hostName
+        # A corrupt install.json must not crash the health check after it has run: fall back.
+        try {
+            $h = (Get-Content -LiteralPath $info -Raw -Encoding UTF8 | ConvertFrom-Json).hostName
+            if ($h) { return $h }
+        } catch { }
     }
     $env:COMPUTERNAME.ToLowerInvariant()
 }
@@ -46,7 +52,8 @@ function Merge-WsObject($Base, $Overlay) {
     #   arrays append (strings/numbers deduplicated, objects kept as they are), objects merge,
     #   scalars and type mismatches: overlay wins. Keys are case-insensitive.
     #   "_replace": [keys] in the overlay object replaces those keys instead of merging them.
-    # Never assign through $( ) here: it unrolls one-element arrays into scalars.
+    # Never assign through $( ) here: it unrolls one-element arrays into scalars (output is enumerated,
+    # see about_Pipelines).
     if ($null -eq $Base) { return $Overlay }
     if ($null -eq $Overlay) { return $Base }
     $isObj = { param($v) $v -is [System.Management.Automation.PSCustomObject] }

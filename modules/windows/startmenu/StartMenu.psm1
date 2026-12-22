@@ -2,6 +2,8 @@
 # Config (host overlays module defaults): category-rules.json, junk-rules.json, desired-pins.json, health.json.
 # Keep this file ASCII (Windows PowerShell 5.1 reads BOM-less scripts as ANSI).
 Set-StrictMode -Version Latest
+# Modules do not inherit the caller's script-scope preference: without this, interactive runs continue past errors.
+$ErrorActionPreference = 'Stop'
 Import-Module (Join-Path (Split-Path -Parent $PSScriptRoot) 'WindowsSetup.psm1') -Force -Global
 
 $script:TileRel = 'Software\Microsoft\Windows\CurrentVersion\Start\TileProperties'
@@ -31,7 +33,7 @@ function Get-SmTileSubKey([string]$AppID) {
 }
 
 function Get-SmTileCategory([string]$AppID) {
-    # .NET registry API: PowerShell's registry provider mishandles the "C:" inside these key names.
+    # .NET registry API: PowerShell's registry provider mishandles the "C:" inside these key names (observed).
     $k = [Microsoft.Win32.Registry]::CurrentUser.OpenSubKey((Get-SmTileSubKey $AppID))
     if (-not $k) { return $null }
     try { $k.GetValue('Category') } finally { $k.Close() }
@@ -56,7 +58,8 @@ function Get-SmShortcut {
     $sh = New-Object -ComObject WScript.Shell
     foreach ($scope in $Roots.Keys) {
         $root = $Roots[$scope]
-        Get-ChildItem -LiteralPath $root -Recurse -File -Include *.lnk, *.url -ErrorAction SilentlyContinue | ForEach-Object {
+        # Not -Include: Windows PowerShell 5.1 ignores it together with -LiteralPath and returns every file.
+        Get-ChildItem -LiteralPath $root -Recurse -File -ErrorAction SilentlyContinue | Where-Object { $_.Extension -in '.lnk', '.url' } | ForEach-Object {
             $target = $null; $arguments = $null; $url = $null
             if ($_.Extension -eq '.lnk') { $l = $sh.CreateShortcut($_.FullName); $target = $l.TargetPath; $arguments = $l.Arguments }
             else {
@@ -81,16 +84,21 @@ function Get-SmPinnedList {
 }
 
 function Get-SmCategoryDiff {
-    # Rules (category -> display names, wildcards allowed) vs. current values. One object per difference.
+    # Rules (category -> display names, wildcards allowed) vs. current values. One object per app and
+    # category, even when several patterns of that category match it.
     $rules = Get-WsConfig 'startmenu' 'category-rules.json'
     if ($null -eq $rules) { return }
     $apps = @(Get-SmVisibleApps)
+    $seen = @{}
     foreach ($p in $rules.PSObject.Properties) {
         if ($p.Name -like '_*') { continue }
         if (-not $script:CategoryPrimary.Contains($p.Name)) { Write-Warning "Unknown category '$($p.Name)'"; continue }
         $target = $script:CategoryPrimary[$p.Name]
         foreach ($pattern in $p.Value) {
             foreach ($a in @($apps | Where-Object Name -like $pattern)) {
+                $id = "$($a.AppID)|$($p.Name)"
+                if ($seen.ContainsKey($id)) { continue }
+                $seen[$id] = 1
                 $cur = Get-SmTileCategory $a.AppID
                 if ($cur -ne $target) {
                     [pscustomobject]@{ Name = $a.Name; AppID = $a.AppID; Current = $cur; Target = $target; Category = $p.Name }
@@ -112,6 +120,7 @@ function Get-SmUnmatchedRules {
 
 function Get-SmRuleOverlaps {
     # An app matched by rules of two categories would flip between them on every run.
+    # Returns objects { Name; Categories } (names may contain ': ', so never parse a formatted string).
     $rules = Get-WsConfig 'startmenu' 'category-rules.json'
     if ($null -eq $rules) { return }
     $seen = @{}
@@ -120,7 +129,10 @@ function Get-SmRuleOverlaps {
                 if ($p.Name -like '_*') { continue }
                 if (@($p.Value | Where-Object { $a.Name -like $_ }).Count) { $p.Name }
             })
-        if ($cats.Count -gt 1 -and -not $seen.ContainsKey($a.Name)) { $seen[$a.Name] = 1; "$($a.Name): $($cats -join ', ')" }
+        if ($cats.Count -gt 1 -and -not $seen.ContainsKey($a.Name)) {
+            $seen[$a.Name] = 1
+            [pscustomobject]@{ Name = $a.Name; Categories = $cats }
+        }
     }
 }
 
@@ -134,7 +146,8 @@ function Invoke-SmCategories([switch]$Apply, [switch]$NoRestart, [string[]]$Excl
 }
 
 function Get-SmJunkReason($Shortcut, $Rules) {
-    # Returns $null or { Class; Reason }. Classes: remove, path, web, name, target.
+    # Returns $null or { Class; Reason }. Classes in match order: remove, path, web, target, name.
+    # target before name: 'Uninstall X' -> unins000.exe must get the autoFix class target, not name.
     $s = $Shortcut
     $hit = { param($c, $r) [pscustomobject]@{ Class = $c; Reason = $r } }
     if (@($Rules.keep) -contains $s.Rel) { return $null }
@@ -143,8 +156,8 @@ function Get-SmJunkReason($Shortcut, $Rules) {
     if (@($Rules.remove) -contains $s.Rel) { return & $hit 'remove' 'explicit remove list' }
     foreach ($p in @($Rules.pathPatterns)) { if ($s.Rel -match "(?i)$p") { return & $hit 'path' "path ~ $p" } }
     if ($Rules.webLinksAreJunk -and $s.Url -match '^https?://') { return & $hit 'web' 'web link' }
-    foreach ($p in @($Rules.namePatterns)) { if ($s.Name -match "(?i)$p") { return & $hit 'name' "name ~ $p" } }
     if ($s.Target) { foreach ($p in @($Rules.targetPatterns)) { if ($s.Target -match "(?i)$p") { return & $hit 'target' "target ~ $p" } } }
+    foreach ($p in @($Rules.namePatterns)) { if ($s.Name -match "(?i)$p") { return & $hit 'name' "name ~ $p" } }
     $null
 }
 
@@ -157,6 +170,11 @@ function Invoke-SmJunk {
     $isAdmin = Test-WsIsAdmin
     $stamp = Get-Date -Format 'yyyy-MM-dd'
     $shortcuts = if ($Roots) { Get-SmShortcut -Roots $Roots } else { Get-SmShortcut }
+    # Pins reference the .lnk path: moving a pinned shortcut breaks the pin, so pinned junk is never moved.
+    $pinned = @{}
+    if ($Apply) {
+        foreach ($p in @(Get-SmPinnedList)) { if ($p) { $pinned[[Environment]::ExpandEnvironmentVariables("$p").ToLowerInvariant()] = 1 } }
+    }
     foreach ($s in $shortcuts) {
         $hit = Get-SmJunkReason $s $rules
         if (-not $hit) { continue }
@@ -164,6 +182,8 @@ function Invoke-SmJunk {
         $action = 'found'
         if ($Apply -and $Classes -and $Classes -notcontains $hit.Class) {
             # not auto-fixable: reported for review
+        } elseif ($Apply -and $pinned.ContainsKey($s.Path.ToLowerInvariant())) {
+            $action = 'skipped (pinned)'
         } elseif ($Apply) {
             if ($s.Scope -eq 'All' -and -not $isAdmin) { $action = 'skipped (needs admin)' }
             else {
@@ -204,9 +224,10 @@ function Get-StartMenuHealth([switch]$Fix) {
         New-WsSkip 'categories' 'no category-rules.json for this host'
     } else {
         $overlaps = @(Get-SmRuleOverlaps)
-        New-WsResult 'rule-overlap' 'FAIL' $overlaps 'App matched by rules of more than one category (not applied)'
+        New-WsResult 'rule-overlap' 'FAIL' @($overlaps | ForEach-Object { "$($_.Name): $($_.Categories -join ', ')" }) `
+            'App matched by rules of more than one category (not applied)'
         # Overlapping apps are left alone, so they cannot flip-flop and restart Start on every run.
-        $overlapNames = @($overlaps | ForEach-Object { ($_ -split ': ', 2)[0] })
+        $overlapNames = @($overlaps | ForEach-Object Name)
         $diff = @(Invoke-SmCategories -Apply:$Fix -ExcludeNames $overlapNames)
         $fmt = @($diff | ForEach-Object { "$($_.Name): $($_.Current) -> $($_.Target) ($($_.Category))" })
         if ($Fix) { New-WsResult 'categories' 'FAIL' @() 'Category differs from rules' -Fixed $diff.Count -FixedItems $fmt }
@@ -220,8 +241,10 @@ function Get-StartMenuHealth([switch]$Fix) {
     $moved = @($junk | Where-Object Action -eq 'quarantined' | ForEach-Object { "[$($_.Scope)] $($_.Rel)" })
     New-WsResult 'junk' 'FAIL' @($junk | Where-Object Action -eq 'found' | ForEach-Object { "[$($_.Scope)] $($_.Rel) ($($_.Reason))" }) `
         'Junk shortcuts present: review, then Invoke-StartMenuJunk.ps1 -Apply (or add the app to keep)' -Fixed $moved.Count -FixedItems $moved
-    New-WsResult 'junk-admin' 'WARN' @($junk | Where-Object Action -like 'skipped*' | ForEach-Object { "[$($_.Scope)] $($_.Rel)" }) `
+    New-WsResult 'junk-admin' 'WARN' @($junk | Where-Object Action -eq 'skipped (needs admin)' | ForEach-Object { "[$($_.Scope)] $($_.Rel)" }) `
         'All-users junk needs admin: run Invoke-StartMenuJunk.ps1 -Apply elevated, from the repository checkout'
+    New-WsResult 'junk-pinned' 'WARN' @($junk | Where-Object Action -eq 'skipped (pinned)' | ForEach-Object { "[$($_.Scope)] $($_.Rel)" }) `
+        'Junk shortcut is pinned, so it was not moved: unpin it or add it to keep'
 
     # broken shortcuts (FAIL)
     $broken = @(Get-SmShortcut | Where-Object { $_.Target -and -not (Test-Path -LiteralPath $_.Target) } |

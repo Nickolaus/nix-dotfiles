@@ -52,8 +52,8 @@ param(
 )
 # Keep this file ASCII: it also runs through `irm | iex` and on Windows PowerShell 5.1.
 # Everything runs in a child scope so `irm | iex` leaves no new variables or preferences in the caller's shell.
-# Under plain `irm | iex` the param() defaults still assign $Source, $Ref, $HostName, ... in the caller's
-# scope; the scriptblock form `& ([scriptblock]::Create((irm <url>)))` avoids even that.
+# Observed: under plain `irm | iex`, caller variables that share a parameter name ($Source, $Ref, $HostName, ...)
+# can be shadowed while the script runs; the scriptblock form `& ([scriptblock]::Create((irm <url>)))` avoids it.
 & {
     $ErrorActionPreference = 'Stop'
     $repo = 'Nickolaus/nix-dotfiles'
@@ -83,7 +83,7 @@ param(
 
     if ($Uninstall) {
         if (Get-ScheduledTask -TaskName $taskName -ErrorAction SilentlyContinue) {
-            Unregister-ScheduledTask -TaskName $taskName -Confirm:$false
+            Unregister-ScheduledTask -TaskName $taskName -Confirm:$false -ErrorAction Stop
             Write-Step "Removed scheduled task $taskName"
         }
         if (Test-Path -LiteralPath $installRoot) { Remove-Item -LiteralPath $installRoot -Recurse -Force; Write-Step "Removed $installRoot" }
@@ -138,7 +138,7 @@ param(
         if (-not $converge) {
             # A task left from an earlier install would keep running -Fix with defaults only: remove it.
             if (Get-ScheduledTask -TaskName $taskName -ErrorAction SilentlyContinue) {
-                Unregister-ScheduledTask -TaskName $taskName -Confirm:$false
+                Unregister-ScheduledTask -TaskName $taskName -Confirm:$false -ErrorAction Stop
                 Write-Step "Removed existing scheduled task $taskName (host is not declared)"
             }
             Write-Warning ("No host config at hosts\$HostName\windows: installed only, no scheduled task and no -Fix. " +

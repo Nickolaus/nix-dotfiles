@@ -28,7 +28,7 @@ if [[ -n "$json_files" ]]; then
     if command -v jq >/dev/null 2>&1; then
         echo "pre-commit: jq on staged .json files" >&2
         while IFS= read -r f; do
-            jq empty "$f"
+            jq empty "$f" || { echo "pre-commit: invalid JSON: $f" >&2; exit 1; }
         done <<<"$json_files"
     else
         echo "pre-commit: jq not found, skipping JSON check" >&2
@@ -39,7 +39,7 @@ fi
 ps_files=$(grep -E '\.(ps1|psm1)$' <<<"$staged" || true)
 if [[ -n "$ps_files" ]]; then
     echo "pre-commit: ASCII check on staged PowerShell files" >&2
-    # Byte range instead of grep -P: BSD grep on macOS has no -P. Exit 0 = match, 1 = clean, 2+ = error.
+    # Byte range instead of grep -P: macOS ships BSD grep, whose grep(1) lists no -P. Exit 0 = match, 1 = clean, 2+ = error.
     high_bytes=$(printf '[\200-\377]')
     while IFS= read -r f; do
         rc=0
@@ -55,7 +55,7 @@ if [[ -n "$ps_files" ]]; then
     if command -v pwsh >/dev/null 2>&1; then
         echo "pre-commit: parsing staged PowerShell files" >&2
         while IFS= read -r f; do
-            # pwsh -Command joins trailing arguments into the code, so the path goes via the environment.
+            # pwsh -Command joins trailing arguments into the code (about_Pwsh, -Command), so the path goes via the environment.
             # shellcheck disable=SC2016 # PowerShell code: $env/$e must reach pwsh unexpanded
             PS_PARSE_FILE="$f" pwsh -NoProfile -NonInteractive -Command '$e = $null; [void][System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path -LiteralPath $env:PS_PARSE_FILE).ProviderPath, [ref]$null, [ref]$e); if ($e) { $e | ForEach-Object { [Console]::Error.WriteLine("$($env:PS_PARSE_FILE): $_") }; exit 1 }'
         done <<<"$ps_files"

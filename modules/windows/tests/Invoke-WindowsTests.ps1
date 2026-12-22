@@ -64,7 +64,16 @@ try {
     $sc = { param($n, $t) [pscustomobject]@{ Rel = "X\$n.lnk"; Name = $n; Url = $null; Target = $t } }
     Assert-That 'junk: doc-like app name is class name' ((Get-SmJunkReason (& $sc 'Help Viewer' 'C:\x\viewer.exe') $jr).Class -eq 'name') ''
     Assert-That 'junk: uninstaller is class target' ((Get-SmJunkReason (& $sc 'Remove X' 'C:\x\unins000.exe') $jr).Class -eq 'target') ''
+    Assert-That 'junk: uninstaller named like one is class target' ((Get-SmJunkReason (& $sc 'Uninstall X' 'C:\x\unins000.exe') $jr).Class -eq 'target') ''
     Assert-That 'junk: normal app is no junk' ($null -eq (Get-SmJunkReason (& $sc 'Editor' 'C:\x\editor.exe') $jr)) ''
+
+    # --- Shortcut scan: only .lnk/.url (5.1 ignores -Include together with -LiteralPath)
+    $scan = Join-Path $tmp 'programs'
+    New-Item -ItemType Directory -Path $scan | Out-Null
+    Set-Content (Join-Path $scan 'Site.url') "[InternetShortcut]`r`nURL=https://example.com" -Encoding ASCII
+    Set-Content (Join-Path $scan 'Help.appref-ms') 'x' -Encoding ASCII
+    $found = @(Get-SmShortcut -Roots ([ordered]@{ User = $scan }))
+    Assert-That 'shortcuts: other files ignored' ($found.Count -eq 1 -and $found[0].Rel -eq 'Site.url') (@($found | ForEach-Object Rel) -join ',')
 
     # --- Category rule overlap (uses a real visible app name)
     $app = @(Get-SmVisibleApps | Select-Object -First 1)
@@ -72,9 +81,16 @@ try {
         $rules = [ordered]@{ Games = @($app[0].Name); Creativity = @($app[0].Name) }
         $rules | ConvertTo-Json | Set-Content (Join-Path $hostCfg 'startmenu\category-rules.json') -Encoding UTF8
         $ov = @(Get-SmRuleOverlaps)
-        Assert-That 'categories: overlap detected' ($ov.Count -eq 1 -and $ov[0] -like "$($app[0].Name): *") ($ov -join ' | ')
+        Assert-That 'categories: overlap detected as object' ($ov.Count -eq 1 -and $ov[0].Name -eq $app[0].Name -and @($ov[0].Categories).Count -eq 2) ($ov | ConvertTo-Json -Compress)
         $d = @(Invoke-SmCategories -ExcludeNames @($app[0].Name))
         Assert-That 'categories: overlapping app excluded' (@($d | Where-Object Name -eq $app[0].Name).Count -eq 0) ''
+        # Two patterns of one category matching the same app: one diff entry, not two.
+        $curCat = Get-SmCategoryGroup (Get-SmTileCategory $app[0].AppID)
+        $other = if ($curCat -eq 'Games') { 'Creativity' } else { 'Games' }
+        $prefix = $app[0].Name.Substring(0, [Math]::Min(2, $app[0].Name.Length)) + '*'
+        [ordered]@{ $other = @($app[0].Name, $prefix) } | ConvertTo-Json | Set-Content (Join-Path $hostCfg 'startmenu\category-rules.json') -Encoding UTF8
+        $d = @(Get-SmCategoryDiff | Where-Object AppID -eq $app[0].AppID)
+        Assert-That 'categories: one diff per app and category' ($d.Count -eq 1) $d.Count
     }
 
     # --- Settings (throwaway registry key)
@@ -91,19 +107,38 @@ try {
             [ordered]@{ description = 'expandstring in sync'; type = 'registry'; key = $regKey; name = 'Exp'; value = '%SystemRoot%\x'; kind = 'ExpandString' },
             [ordered]@{ description = 'dword max in sync'; type = 'registry'; key = $regKey; name = 'Max'; value = 4294967295 },
             [ordered]@{ description = 'wrong value kind'; type = 'registry'; key = $regKey; name = 'Kind'; value = 1 },
+            [ordered]@{ description = 'invalid dword'; type = 'registry'; key = $regKey; name = 'Bad'; value = -1 },
+            [ordered]@{ description = 'no value'; type = 'registry'; key = $regKey; name = 'NoValue' },
             [ordered]@{ description = 'json string vs bool'; type = 'json'; file = $appJson; path = 'a.b'; value = $false },
             [ordered]@{ description = 'json array vs scalar'; type = 'json'; file = $appJson; path = 'a.c'; value = 1 },
             [ordered]@{ description = 'json in sync'; type = 'json'; file = $appJson; path = 'a.d'; value = 32 }) }
     $ds | ConvertTo-Json -Depth 5 | Set-Content (Join-Path $hostCfg 'settings\desired-settings.json') -Encoding UTF8
     Import-Module (Join-Path $mods 'settings\Settings.psm1') -Force
     $s = Get-SettingsHealth
-    Assert-That 'settings: 5 drifts, in-sync entries pass' ($s.Level -eq 'FAIL' -and $s.Count -eq 5) ($s.Items -join ' | ')
+    Assert-That 'settings: 7 drifts incl. invalid declarations, in-sync entries pass' ($s.Level -eq 'FAIL' -and $s.Count -eq 7 -and @($s.Items -like 'invalid dword: invalid declared value*').Count -eq 1) ($s.Items -join ' | ')
     $s = Get-SettingsHealth -Fix
     $v = (Get-ItemProperty $regKey).Missing
     $kindNow = (Get-Item $regKey).GetValueKind('Kind')
     Assert-That 'settings: -Fix creates missing value, fixes kind, 3 registry entries' ($v -eq 1 -and "$kindNow" -eq 'DWord' -and $s.Fixed -eq 3) "value=$v kind=$kindNow fixed=$($s.Fixed)"
     $s = Get-SettingsHealth
-    Assert-That 'settings: converged after -Fix (json stays reported)' ($s.Count -eq 2) ($s.Items -join ' | ')
+    Assert-That 'settings: converged after -Fix (json and invalid entries stay reported)' ($s.Count -eq 4) ($s.Items -join ' | ')
+
+    # --- Modules stop on errors even when the caller's global preference is Continue (interactive runs)
+    $savedPreference = $global:ErrorActionPreference
+    try {
+        $global:ErrorActionPreference = 'Continue'
+        Import-Module (Join-Path $mods 'packages\Packages.psm1') -Force
+        $lax = @('WindowsSetup', 'StartMenu', 'Settings', 'Packages' | Where-Object { (& (Get-Module $_) { $ErrorActionPreference }) -ne 'Stop' })
+    } finally { $global:ErrorActionPreference = $savedPreference }
+    Assert-That 'modules: stop on errors for any caller' ($lax.Count -eq 0) ($lax -join ',')
+
+    # --- Corrupt install.json falls back to the computer name
+    Set-Content (Join-Path (Join-Path $tmp 'modules') 'install.json') '{ truncated' -Encoding UTF8
+    $env:NIX_DOTFILES_WINDOWS_HOST = $null
+    $hn = Get-WsHostName
+    $env:NIX_DOTFILES_WINDOWS_HOST = 'testhost'
+    Remove-Item (Join-Path (Join-Path $tmp 'modules') 'install.json')
+    Assert-That 'host: corrupt install.json falls back' ($hn -eq $env:COMPUTERNAME.ToLowerInvariant()) $hn
 
     # --- Runner: crash isolation, corrupt previous report, host-config warning
     $shell = (Get-Process -Id $PID).Path

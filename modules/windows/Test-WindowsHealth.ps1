@@ -41,7 +41,12 @@ param(
     [string]$ReportName = 'latest'
 )
 $ErrorActionPreference = 'Stop'
+# -HostName is passed to the modules through the environment; restore it on every exit path so an
+# in-process run (.\Test-WindowsHealth.ps1 -HostName x) does not change later runs in the same session.
+$savedHostEnv = $env:NIX_DOTFILES_WINDOWS_HOST
+$restoreHostEnv = { $env:NIX_DOTFILES_WINDOWS_HOST = $savedHostEnv }
 if ($HostName) { $env:NIX_DOTFILES_WINDOWS_HOST = $HostName }
+trap { & $restoreHostEnv; break }
 # Feature registry: name -> module file and health function. A new feature adds one line here.
 $features = [ordered]@{
     startmenu = @{ Module = 'startmenu\StartMenu.psm1'; Health = 'Get-StartMenuHealth'; Fixable = $true }
@@ -55,6 +60,7 @@ if ($SnapshotPins) {
     $snap = Save-SmPinSnapshot
     Write-Host "Saved $($snap.Count) pins to $($snap.Path)"
     Write-Host "To declare them, copy that file to $($snap.Target) in the repository, commit, and re-install."
+    & $restoreHostEnv
     return
 }
 
@@ -124,4 +130,5 @@ if (-not $Quiet) {
 if ($Notify -and ($fail -or $fixed -or ($warn -and $warnKey -ne $prevWarnKey))) {
     Show-WsToast 'Windows setup health' ("{0} fail, {1} warn, {2} auto-fixed. Run Test-WindowsHealth.ps1 for details." -f $fail, $warn, $fixed)
 }
+& $restoreHostEnv
 exit [int]($fail -gt 0)

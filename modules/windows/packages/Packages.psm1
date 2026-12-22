@@ -2,6 +2,8 @@
 # Managers read: scoop and winget (including msstore entries from winget export).
 # Keep this file ASCII (Windows PowerShell 5.1 reads BOM-less scripts as ANSI).
 Set-StrictMode -Version Latest
+# Modules do not inherit the caller's script-scope preference: without this, interactive runs continue past errors.
+$ErrorActionPreference = 'Stop'
 Import-Module (Join-Path (Split-Path -Parent $PSScriptRoot) 'WindowsSetup.psm1') -Force -Global
 
 function Get-PkgKey([string]$Name, $Aliases) {
@@ -24,7 +26,8 @@ function Get-PkgInventory {
     if (Get-Command winget -ErrorAction SilentlyContinue) {
         $tmp = Join-Path $env:TEMP ("pkgwinget-{0}.json" -f $PID)
         try {
-            # Local Continue: on 5.1 any native stderr line under Stop is a terminating error. A failed
+            # Local Continue: on 5.1 any native stderr line under Stop is a terminating error (observed; PowerShell 7.2+
+            # changed native stderr handling, see about_Preference_Variables PSNativeCommandUseErrorActionPreference). A failed
             # export still surfaces, as pkg-coverage FAIL, because winget then contributes no rows.
             & { $ErrorActionPreference = 'Continue'; winget export -o $tmp --accept-source-agreements --disable-interactivity *> $null }
             if (Test-Path -LiteralPath $tmp) {

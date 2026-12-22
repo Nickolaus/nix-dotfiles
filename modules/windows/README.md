@@ -89,9 +89,10 @@ which apps go where) belong to the host.
 `Test-WindowsHealth.ps1` exits 1 on any FAIL. A feature that throws becomes the FAIL check `error`;
 the report is written in every case (atomically; a corrupt previous report is ignored). `-Only
 <feature>` runs a subset, `-HostName` picks the host config when run from a checkout, `-ReportName`
-writes `reports\<name>.json` instead of `latest.json` (only `latest` appends to `history.log`). The scheduled task runs it at logon and weekly (Sunday 12:00; a
-missed run starts at the next opportunity) with `-Fix -Notify -Quiet`, at normal rights. It
-notifies on a FAIL, on a repair, or when the set of warnings changed since the last run.
+writes `reports\<name>.json` instead of `latest.json` (only `latest` appends to `history.log`).
+The scheduled task runs it at logon and weekly (Sunday 12:00; a missed run starts at the next
+opportunity) with `-Fix -Notify -Quiet`, at normal rights. It notifies on a FAIL, on a repair, or
+when the set of warnings changed since the last run.
 
 | Check | Level | Meaning | `-Fix` |
 |---|---|---|---|
@@ -101,6 +102,7 @@ notifies on a FAIL, on a repair, or when the set of warnings changed since the l
 | `stale-rules` | WARN | a rule matches no installed app | -- |
 | `junk` | FAIL | junk shortcut present | quarantines the `autoFix` classes; the rest needs a reviewed `Invoke-StartMenuJunk.ps1 -Apply` |
 | `junk-admin` | WARN | all-users junk; needs an elevated `Invoke-StartMenuJunk.ps1 -Apply` | -- |
+| `junk-pinned` | WARN | junk shortcut is pinned; never moved, because that would break the pin | -- |
 | `broken` | FAIL | shortcut target missing | -- |
 | `pinned-links` | FAIL | a pinned `.lnk` no longer exists | -- |
 | `pins` | FAIL | pinned set differs from `desired-pins.json` (Start drops pins silently) | -- |
