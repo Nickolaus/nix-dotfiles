@@ -16,6 +16,11 @@
   wsl.defaultUser = "C.Hessel";
   wsl.docker-desktop.enable = true;
 
+  # Claude Code and Codex also run natively on this machine's Windows side: render their
+  # instructions, skills and MCP servers into the bundle scripts/windows-apply.sh delivers
+  # (flake output windows-ai-bundle-bender, deployed by modules/windows/ai).
+  aiAgents.windows.enable = true;
+
   system.stateVersion = "26.05";
   networking.hostName = "bender";
 

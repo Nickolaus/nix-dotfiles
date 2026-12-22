@@ -7,6 +7,7 @@ in
   imports = [
     ./ai-agent-catalog.nix
     ./ai-agents.nix
+    ./ai-agents-windows.nix
     ./claude-code.nix
     ./codex.nix
     ./opencode.nix

@@ -146,6 +146,22 @@ check_wsl() {
     nix build --no-link ".#nixosConfigurations.$host.config.home-manager.users.\"C.Hessel\".aiAgentCatalog.scanSourcesClosure"
     check_candidate_skills_from_flake ".#nixosConfigurations.$host.config.home-manager.users.\"C.Hessel\".home.file.\".agents/catalog/manifest.json\".text"
     check_sops_secrets ".#nixosConfigurations.$host.config.home-manager.users.\"C.Hessel\".sops.secrets"
+    check_windows_ai_bundle "$host"
+}
+
+# Builds a WSL host's native Windows AI bundle and its scan (flake/windows-ai-bundle.nix): no
+# store or /run/ paths, no credential-shaped strings, no Linux-only commands, no symlinks.
+check_windows_ai_bundle() {
+    local host=$1
+    local system
+
+    if [[ "$(nix eval ".#nixosConfigurations.$host.config.aiAgents.windows.enable")" != true ]]; then
+        echo "Skipping Windows AI bundle for $host (aiAgents.windows.enable is off)."
+        return 0
+    fi
+    system=$(nix eval --raw ".#nixosConfigurations.$host.pkgs.stdenv.hostPlatform.system")
+    echo "Building and scanning the Windows AI bundle: $host"
+    nix build --no-link ".#checks.$system.windows-ai-bundle-$host"
 }
 
 check_home_configs() {

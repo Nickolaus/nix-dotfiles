@@ -23,6 +23,7 @@
     ./rtk.nix
     ./serena.nix
     ./vibe.nix
+    ./windows-bundle.nix
     ./workflow-receipts.nix
   ];
 }
