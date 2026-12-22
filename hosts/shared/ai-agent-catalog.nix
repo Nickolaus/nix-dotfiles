@@ -207,6 +207,18 @@ let
         description = "Agent clients that should receive this catalog skill.";
       };
 
+      platforms = mkOption {
+        type = types.listOf (types.enum aiAgentsLib.platforms);
+        default = aiAgentsLib.platforms;
+        description = ''
+          Platforms this skill may be rendered for. Home Manager renders every managed skill
+          on its own host; `windows` decides whether the native Windows bundle
+          (home/features/ai/windows-bundle.nix) carries it. A skill that depends on a
+          Nix-provided command, hook or MCP profile (aiAgentsLib.windowsDeniedReferences) must
+          leave out "windows".
+        '';
+      };
+
       trust = mkOption {
         type = trustType;
         default = "local-authored";
@@ -416,6 +428,9 @@ in
                 # instructions file plus the Claude hooks in caveman.nix; the
                 # marketplace plugin is removed there, so skills ship from here.
                 targets = allTargets;
+                # caveman-stats only relays what caveman's Claude Code hooks compute, and
+                # those hooks are installed by caveman.nix on a Nix host only.
+                platforms = if skill == "caveman-stats" then [ "linux" "darwin" ] else aiAgentsLib.platforms;
                 trust = "pinned-flake";
                 owner = "caveman";
                 implicit = skillIsImplicit (builtins.readFile (cavemanSrc + "/skills/${skill}/SKILL.md"));
@@ -442,6 +457,8 @@ in
             # browserQaLabSkill's own SKILL.md, the only agent-facing content
             # here, scans clean on its own.
             scanExtraFiles = false;
+            # Its repo policy routes through mcp-profile-web and ai-receipt-log.
+            platforms = [ "linux" "darwin" ];
             targets = allTargets;
             trust = "pinned-flake";
             owner = "github:garrytan/gstack via nix-dotfiles policy";
@@ -453,6 +470,8 @@ in
             # Cursor Graphify integration is rule-file based and managed by
             # graphify.nix/project onboarding, not this user skill catalog.
             targets = targetsWithoutCursor;
+            # graphify-ensure is a Nix-installed helper.
+            platforms = [ "linux" "darwin" ];
             trust = "local-authored";
             owner = "graphify";
             implicit = true;
@@ -463,6 +482,8 @@ in
             # This skill repairs .codex/config.toml and is intentionally
             # Codex-scoped; shared instructions still mention CBM fallback.
             targets = [ "codex" ];
+            # The codebase-memory MCP server it repairs exists only on a Nix host.
+            platforms = [ "linux" "darwin" ];
             trust = "local-authored";
             owner = "nix-dotfiles";
             implicit = true;
@@ -472,6 +493,7 @@ in
             # Runtime-owned entry mirrors Graphify's supported global skill
             # install surfaces; Cursor uses project-local rule files instead.
             targets = targetsWithoutCursor;
+            platforms = [ "linux" "darwin" ];
             trust = "external-experimental";
             owner = "graphify";
             implicit = false;
@@ -480,6 +502,7 @@ in
 
           chonkie = {
             targets = allTargets;
+            platforms = [ "linux" "darwin" ];
             trust = "external-experimental";
             owner = "github:chonkie-inc/skills";
             implicit = false;
@@ -581,6 +604,27 @@ in
             || (canReadSkillText skill && frontmatterValue "description" (skillText skill) != null && frontmatterValue "description" (skillText skill) != "");
           message = "aiAgents.catalog.skills.${name} SKILL.md frontmatter description must be non-empty.";
         })
+        cfg.skills
+      # Home Manager renders managed skills by `targets` alone, so `platforms` must agree.
+      ++ lib.mapAttrsToList
+        (name: skill: {
+          assertion = !skill.managed || skill.targets == [ ] || builtins.elem aiAgentsLib.hostPlatformName skill.platforms;
+          message = "aiAgents.catalog.skills.${name}.platforms must include \"${aiAgentsLib.hostPlatformName}\" while the skill is managed and targeted: this host renders it.";
+        })
+        cfg.skills
+      # A skill that may reach native Windows must not tell the agent to run what only a Nix
+      # host provides. SKILL.md and generated extraFiles are checked here; every other file of
+      # a source skill is scanned in the built bundle (flake/windows-ai-bundle.nix).
+      ++ lib.mapAttrsToList
+        (name: skill:
+          let
+            denied = lib.unique (lib.concatMap aiAgentsLib.windowsDeniedReferencesIn
+              ([ (skillText skill) ] ++ builtins.attrValues skill.extraFiles));
+          in
+          {
+            assertion = !skill.managed || !(builtins.elem "windows" skill.platforms) || !canReadSkillText skill || denied == [ ];
+            message = "aiAgents.catalog.skills.${name}.platforms must not include \"windows\": the skill references ${lib.concatStringsSep ", " denied}, which native Windows does not have.";
+          })
         cfg.skills
       ++ lib.mapAttrsToList
         (name: skill: {
