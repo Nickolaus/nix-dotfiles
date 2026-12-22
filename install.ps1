@@ -19,7 +19,7 @@
     Host config to use (hosts\<name>\windows). Default: the computer name, lowercased.
 .PARAMETER Rev
     Revision label recorded in install.json (scripts/windows-apply.sh passes it; Windows git refuses
-    \\wsl.localhost checkouts as unsafe).
+    \\wsl.localhost checkouts owned by another user, see git-config safe.directory).
 .PARAMETER NoTask
     Do not register the scheduled task.
 .PARAMETER NoApply
@@ -51,7 +51,9 @@ param(
     [switch]$Uninstall
 )
 # Keep this file ASCII: it also runs through `irm | iex` and on Windows PowerShell 5.1.
-# Everything runs in a child scope so `irm | iex` leaves no variables or preferences in the caller's shell.
+# Everything runs in a child scope so `irm | iex` leaves no new variables or preferences in the caller's shell.
+# Under plain `irm | iex` the param() defaults still assign $Source, $Ref, $HostName, ... in the caller's
+# scope; the scriptblock form `& ([scriptblock]::Create((irm <url>)))` avoids even that.
 & {
     $ErrorActionPreference = 'Stop'
     $repo = 'Nickolaus/nix-dotfiles'
@@ -104,7 +106,8 @@ param(
             $tmp = Join-Path ([IO.Path]::GetTempPath()) ("nix-dotfiles-" + [guid]::NewGuid().ToString('N'))
             New-Item -ItemType Directory -Path $tmp | Out-Null
             $zip = Join-Path $tmp 'src.zip'
-            # codeload resolves branches, tags and commit SHAs alike.
+            # codeload resolves branches, tags and commit SHAs alike (the endpoint behind GitHub's source archives:
+            # https://docs.github.com/en/repositories/working-with-files/using-files/downloading-source-code-archives).
             Invoke-WebRequest -UseBasicParsing -Uri "https://codeload.github.com/$repo/zip/$Ref" -OutFile $zip
             # ZipFile instead of Expand-Archive: identical on 5.1 and 7, independent of the Archive module version.
             Add-Type -AssemblyName System.IO.Compression.FileSystem
@@ -133,6 +136,11 @@ param(
 
         $converge = $declared -or $AllowDefaults
         if (-not $converge) {
+            # A task left from an earlier install would keep running -Fix with defaults only: remove it.
+            if (Get-ScheduledTask -TaskName $taskName -ErrorAction SilentlyContinue) {
+                Unregister-ScheduledTask -TaskName $taskName -Confirm:$false
+                Write-Step "Removed existing scheduled task $taskName (host is not declared)"
+            }
             Write-Warning ("No host config at hosts\$HostName\windows: installed only, no scheduled task and no -Fix. " +
                 "Declare the host (see modules\windows\README.md) or re-run with -AllowDefaults.")
         }

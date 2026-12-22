@@ -11,7 +11,8 @@ Install or update the Windows side (modules/windows + hosts/<host>/windows) on t
 host this WSL distro runs on, register its scheduled health check, and apply the declared state.
 
 Options:
-  --check           Only run the health check from this working tree (read-only, no install)
+  --check           Only run the health check from this working tree (no install, no system
+                    changes; writes reports\check.json in the state folder)
   --host NAME       Host config to use (default: the Windows computer name, lowercased)
   --no-task         Do not register the scheduled task
   --no-apply        Install only; do not run the health check with -Fix
@@ -56,6 +57,7 @@ if [[ "$check" == true ]]; then
     fi
     exec powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass \
         -File "$(wslpath -w "$REPO_ROOT/modules/windows/Test-WindowsHealth.ps1")" \
+        -ReportName check \
         "${host_args[@]}"
 fi
 

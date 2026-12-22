@@ -24,7 +24,9 @@ function Get-PkgInventory {
     if (Get-Command winget -ErrorAction SilentlyContinue) {
         $tmp = Join-Path $env:TEMP ("pkgwinget-{0}.json" -f $PID)
         try {
-            winget export -o $tmp --accept-source-agreements --disable-interactivity *> $null
+            # Local Continue: on 5.1 any native stderr line under Stop is a terminating error. A failed
+            # export still surfaces, as pkg-coverage FAIL, because winget then contributes no rows.
+            & { $ErrorActionPreference = 'Continue'; winget export -o $tmp --accept-source-agreements --disable-interactivity *> $null }
             if (Test-Path -LiteralPath $tmp) {
                 foreach ($src in (Get-Content -LiteralPath $tmp -Raw -Encoding UTF8 | ConvertFrom-Json).Sources) {
                     $name = $src.SourceDetails.Name

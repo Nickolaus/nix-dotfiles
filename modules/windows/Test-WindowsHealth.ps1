@@ -20,6 +20,9 @@
     Run a subset of features.
 .PARAMETER HostName
     Host config to use when running from a repository checkout (default: install.json or computer name).
+.PARAMETER ReportName
+    Report file name in the reports folder (default 'latest', which the scheduled task and its toast
+    comparison use; scripts/windows-apply.sh --check writes 'check' and leaves history.log alone).
 .EXAMPLE
     .\Test-WindowsHealth.ps1                     # report only
     .\Test-WindowsHealth.ps1 -Fix -Notify -Quiet # what the scheduled task runs
@@ -33,7 +36,9 @@ param(
     [switch]$SnapshotPins,
     [ValidateSet('startmenu', 'settings', 'packages')]
     [string[]]$Only = @('startmenu', 'settings', 'packages'),
-    [string]$HostName
+    [string]$HostName,
+    [ValidatePattern('^[A-Za-z0-9-]+$')]
+    [string]$ReportName = 'latest'
 )
 $ErrorActionPreference = 'Stop'
 if ($HostName) { $env:NIX_DOTFILES_WINDOWS_HOST = $HostName }
@@ -54,6 +59,13 @@ if ($SnapshotPins) {
 }
 
 $results = New-Object System.Collections.Generic.List[object]
+# A missing or empty host config means only module defaults apply: say so, never look green silently.
+$hostDir = Get-WsHostConfigDir
+$hostFiles = @(Get-ChildItem -LiteralPath $hostDir -Recurse -File -ErrorAction SilentlyContinue)
+$hc = New-WsResult 'host-config' 'WARN' @($(if (-not $hostFiles.Count) { "no host config for '$(Get-WsHostName)' at $hostDir" })) `
+    'Only module defaults apply'
+$hc | Add-Member -NotePropertyName Feature -NotePropertyValue 'host' -Force
+$results.Add($hc)
 foreach ($name in $Only) {
     $f = $features[$name]
     try {
@@ -76,15 +88,22 @@ $fixed = [int](($results | Measure-Object -Property Fixed -Sum).Sum)
 $warnKey = (@($results | Where-Object Level -eq 'WARN' | ForEach-Object { "$($_.Check):$(@($_.Items) -join '|')" }) -join ';')
 
 $reports = Get-WsStateDir 'reports'
-$latest = Join-Path $reports 'latest.json'
-$previous = Read-WsJson $latest
+$latest = Join-Path $reports "$ReportName.json"
+# A corrupt previous report (power loss mid-write) must not stop every later run.
+$previous = $null
+try { $previous = Read-WsJson $latest } catch { $previous = $null }
 $prevWarnKey = if ($null -ne $previous -and $previous.PSObject.Properties.Name -contains 'warnKey') { $previous.warnKey } else { '' }
 $report = [ordered]@{
     time = (Get-Date -Format s); host = (Get-WsHostName); fix = [bool]$Fix
     fail = $fail; warn = $warn; fixed = $fixed; warnKey = $warnKey; results = $results
 }
-$report | ConvertTo-Json -Depth 6 | Set-Content -LiteralPath $latest -Encoding UTF8
-Add-Content -LiteralPath (Join-Path $reports 'history.log') -Value ("{0} fail={1} warn={2} fixed={3}" -f $report.time, $fail, $warn, $fixed)
+# Write to a temp file and move it over the report, so readers never see a half-written file.
+$tmpReport = "$latest.tmp"
+$report | ConvertTo-Json -Depth 6 | Set-Content -LiteralPath $tmpReport -Encoding UTF8
+Move-Item -LiteralPath $tmpReport -Destination $latest -Force
+if ($ReportName -eq 'latest') {
+    Add-Content -LiteralPath (Join-Path $reports 'history.log') -Value ("{0} fail={1} warn={2} fixed={3}" -f $report.time, $fail, $warn, $fixed)
+}
 
 if (-not $Quiet) {
     $colors = @{ PASS = 'Green'; FIXED = 'Cyan'; WARN = 'Yellow'; FAIL = 'Red'; SKIP = 'DarkGray' }

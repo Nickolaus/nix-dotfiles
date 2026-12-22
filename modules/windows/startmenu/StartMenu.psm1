@@ -110,8 +110,22 @@ function Get-SmUnmatchedRules {
     }
 }
 
-function Invoke-SmCategories([switch]$Apply, [switch]$NoRestart) {
-    $diff = @(Get-SmCategoryDiff)
+function Get-SmRuleOverlaps {
+    # An app matched by rules of two categories would flip between them on every run.
+    $rules = Get-WsConfig 'startmenu' 'category-rules.json'
+    if ($null -eq $rules) { return }
+    $seen = @{}
+    foreach ($a in @(Get-SmVisibleApps)) {
+        $cats = @(foreach ($p in $rules.PSObject.Properties) {
+                if ($p.Name -like '_*') { continue }
+                if (@($p.Value | Where-Object { $a.Name -like $_ }).Count) { $p.Name }
+            })
+        if ($cats.Count -gt 1 -and -not $seen.ContainsKey($a.Name)) { $seen[$a.Name] = 1; "$($a.Name): $($cats -join ', ')" }
+    }
+}
+
+function Invoke-SmCategories([switch]$Apply, [switch]$NoRestart, [string[]]$ExcludeNames = @()) {
+    $diff = @(Get-SmCategoryDiff | Where-Object { $ExcludeNames -notcontains $_.Name })
     if ($Apply -and $diff.Count) {
         foreach ($d in $diff) { Set-SmTileCategory $d.AppID $d.Target }
         if (-not $NoRestart) { Get-Process StartMenuExperienceHost -ErrorAction SilentlyContinue | Stop-Process -Force }
@@ -189,7 +203,11 @@ function Get-StartMenuHealth([switch]$Fix) {
     if ($null -eq (Get-WsConfig 'startmenu' 'category-rules.json')) {
         New-WsSkip 'categories' 'no category-rules.json for this host'
     } else {
-        $diff = @(Invoke-SmCategories -Apply:$Fix)
+        $overlaps = @(Get-SmRuleOverlaps)
+        New-WsResult 'rule-overlap' 'FAIL' $overlaps 'App matched by rules of more than one category (not applied)'
+        # Overlapping apps are left alone, so they cannot flip-flop and restart Start on every run.
+        $overlapNames = @($overlaps | ForEach-Object { ($_ -split ': ', 2)[0] })
+        $diff = @(Invoke-SmCategories -Apply:$Fix -ExcludeNames $overlapNames)
         $fmt = @($diff | ForEach-Object { "$($_.Name): $($_.Current) -> $($_.Target) ($($_.Category))" })
         if ($Fix) { New-WsResult 'categories' 'FAIL' @() 'Category differs from rules' -Fixed $diff.Count -FixedItems $fmt }
         else { New-WsResult 'categories' 'FAIL' $fmt 'Category differs from rules' }

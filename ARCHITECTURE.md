@@ -87,7 +87,8 @@ nix-dotfiles/
         ├── Test-WindowsHealth.ps1 # Health check over all features, run by a scheduled task
         ├── startmenu/             # Start menu categories, junk shortcuts, pins
         ├── settings/              # Declared registry and app settings
-        └── packages/              # One app = one Windows package manager
+        ├── packages/              # One app = one Windows package manager
+        └── tests/                 # Regression tests (PowerShell 5.1 and 7)
 ```
 
 ## Design Principles

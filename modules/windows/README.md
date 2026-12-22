@@ -18,9 +18,11 @@ modules/windows/
 │   └── defaults/                   # generic rules every host gets
 ├── settings/                       # declared registry / app settings
 │   └── Settings.psm1
-└── packages/                       # one app = one Windows package manager (winget, scoop)
-    ├── Packages.psm1
-    └── defaults/
+├── packages/                       # one app = one Windows package manager (winget, scoop)
+│   ├── Packages.psm1
+│   └── defaults/
+└── tests/
+    └── Invoke-WindowsTests.ps1     # regression tests (temp copies only), run on 5.1 and 7
 hosts/<host>/windows/               # host values, same <feature>/<file>.json layout
 ```
 
@@ -30,7 +32,7 @@ hosts/<host>/windows/               # host values, same <feature>/<file>.json la
 |---|---|
 | Any Windows machine (no checkout) | `irm https://raw.githubusercontent.com/Nickolaus/nix-dotfiles/main/install.ps1 \| iex` |
 | WSL on that machine (working tree) | `./scripts/windows-apply.sh` |
-| WSL, check only (no install, no changes) | `./scripts/windows-apply.sh --check` |
+| WSL, check only (no install, no system changes; writes `reports\check.json`) | `./scripts/windows-apply.sh --check` |
 | A Windows checkout | `.\install.ps1` |
 
 `install.ps1` mirrors the modules and the host config to `%LOCALAPPDATA%\nix-dotfiles\windows`,
@@ -63,9 +65,9 @@ without an integrity check, as every `irm | iex` does; pin `-Ref` to a commit if
 Each feature reads `<feature>/<file>.json` from the module `defaults/` and from the host and merges
 them recursively (`Merge-WsObject`):
 
-- arrays are appended; strings and numbers are deduplicated, objects are kept as they are
+- arrays (on both sides) are appended; strings and numbers are deduplicated, objects are kept as they are
 - objects merge key by key; keys are case-insensitive
-- scalars from the host win
+- scalars and type mismatches: the host value wins
 - `"_replace": ["key", ...]` in a host object replaces those keys instead of merging, which is how a
   host removes defaults
 - keys starting with `_` are comments
@@ -85,13 +87,16 @@ which apps go where) belong to the host.
 ## Health check
 
 `Test-WindowsHealth.ps1` exits 1 on any FAIL. A feature that throws becomes the FAIL check `error`;
-the report is written in every case. `-Only <feature>` runs a subset, `-HostName` picks the host
-config when run from a checkout. The scheduled task runs it at logon and weekly (Sunday 12:00; a
+the report is written in every case (atomically; a corrupt previous report is ignored). `-Only
+<feature>` runs a subset, `-HostName` picks the host config when run from a checkout, `-ReportName`
+writes `reports\<name>.json` instead of `latest.json` (only `latest` appends to `history.log`). The scheduled task runs it at logon and weekly (Sunday 12:00; a
 missed run starts at the next opportunity) with `-Fix -Notify -Quiet`, at normal rights. It
 notifies on a FAIL, on a repair, or when the set of warnings changed since the last run.
 
 | Check | Level | Meaning | `-Fix` |
 |---|---|---|---|
+| `host-config` | WARN | no host config: only module defaults apply (also catches a mistyped `--host`) | -- |
+| `rule-overlap` | FAIL | an app matches rules of two categories; it is left alone instead of flip-flopping | -- |
 | `categories` | FAIL | an app's category differs from the rules | applied |
 | `stale-rules` | WARN | a rule matches no installed app | -- |
 | `junk` | FAIL | junk shortcut present | quarantines the `autoFix` classes; the rest needs a reviewed `Invoke-StartMenuJunk.ps1 -Apply` |
@@ -131,6 +136,10 @@ notifies on a FAIL, on a repair, or when the set of warnings changed since the l
   ASCII: Windows PowerShell 5.1 reads files without a BOM in the ANSI code page
   ([about_Character_Encoding](https://learn.microsoft.com/en-us/powershell/module/microsoft.powershell.core/about/about_character_encoding)).
   JSON is UTF-8 and always read with `-Encoding UTF8`. The pre-commit hook enforces ASCII.
+- Before committing, run `tests\Invoke-WindowsTests.ps1` on both shells (`powershell.exe -File` and
+  `pwsh -File`); it works on temporary copies and a throwaway HKCU key, and exits with the number
+  of failed assertions.
+- Registry settings compare in the declared `kind` (value and value kind); DWORDs are unsigned.
 - Dry run by default; changes need `-Apply` or `-Fix`. Unattended runs fix only safe classes.
 - A check that cannot measure must fail (`pkg-coverage`, `error`), never pass silently.
 - Moving shortcuts goes to quarantine, never deletion.
@@ -145,5 +154,11 @@ notifies on a FAIL, on a repair, or when the set of warnings changed since the l
   [windows-start-menu-category-editor](https://github.com/bmcleod/windows-start-menu-category-editor),
   checked against values Windows wrote itself; re-check after Windows feature updates.
 - Observed, not documented: a category with fewer than three apps is not shown (its apps appear
-  under Other), and `conhost.exe --headless` runs the task without a console window (Windows 11 26H2).
+  under Other); `conhost.exe --headless` runs the task without a console window; toasts are shown
+  under the AppUserModelID Windows registers for Windows PowerShell (Windows 11 26H2).
+- `-Ref` downloads use GitHub's source-archive endpoint, which accepts branches, tags and commits
+  ([Downloading source code archives](https://docs.github.com/en/repositories/working-with-files/using-files/downloading-source-code-archives)).
+  Windows git refuses a `\\wsl.localhost` checkout owned by another user
+  ([safe.directory](https://git-scm.com/docs/git-config#Documentation/git-config.txt-safedirectory)),
+  so `windows-apply.sh` passes the revision with `-Rev`.
 - Never move a pinned shortcut: pins reference the `.lnk` path.

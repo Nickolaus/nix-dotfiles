@@ -59,7 +59,7 @@ function Merge-WsObject($Base, $Overlay) {
         if ($p.Name -eq '_replace') { continue }
         if (-not $out.Contains($p.Name) -or $replace -contains $p.Name) { $out[$p.Name] = $p.Value; continue }
         $cur = $out[$p.Name]
-        if ($cur -is [array] -or $p.Value -is [array]) {
+        if ($cur -is [array] -and $p.Value -is [array]) {
             $list = New-Object System.Collections.Generic.List[object]
             foreach ($v in @($cur) + @($p.Value)) {
                 if ($null -eq $v) { continue }
