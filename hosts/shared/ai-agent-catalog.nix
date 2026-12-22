@@ -430,6 +430,11 @@ in
                 targets = allTargets;
                 # caveman-stats only relays what caveman's Claude Code hooks compute, and
                 # those hooks are installed by caveman.nix on a Nix host only.
+                # caveman-help keeps "windows" although its README.md lists /caveman-stats:
+                # the agent reads only its SKILL.md, which does not; the README line names a
+                # slash command (unknown on Windows, harmless), not a Nix-provided binary or
+                # path, so it is not a windowsDeniedReferences entry. Leaving caveman-help out
+                # would drop the card for the caveman skills Windows does get.
                 platforms = if skill == "caveman-stats" then [ "linux" "darwin" ] else aiAgentsLib.platforms;
                 trust = "pinned-flake";
                 owner = "caveman";

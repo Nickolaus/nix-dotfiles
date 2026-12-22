@@ -5,15 +5,15 @@
 #   packages.<system>.windows-ai-bundle-<host>  the bundle of every NixOS host on <system> that
 #                                               sets aiAgents.windows.enable; built and
 #                                               delivered by scripts/windows-apply.sh
-#   checks.<system>.windows-ai-bundle-<host>    scans that bundle for what must never reach
-#                                               Windows (run by `nix flake check` and
-#                                               scripts/check-config.sh)
+#   checks.<system>.windows-ai-bundle-<host>    the same bundle, so `nix flake check` and
+#                                               scripts/check-config.sh build it; building it
+#                                               runs the scan for what must never reach Windows
+#                                               (scanScript in windows-bundle.nix), so no
+#                                               unscanned bundle can be delivered
 #
 # Built from nixosConfigurations, not homeConfigurations: the MCP servers and catalog skills are
 # system options, which a standalone Home Manager configuration does not have.
 let
-  aiAgentsLib = pkgsOf: import ../hosts/shared/ai-agents-lib.nix { inherit lib; pkgs = pkgsOf; };
-
   windowsHosts = system: lib.filterAttrs
     (_: host: host.pkgs.stdenv.hostPlatform.system == system && host.config.aiAgents.windows.enable)
     self.nixosConfigurations;
@@ -35,43 +35,12 @@ let
     else
       builtins.head bundles;
 
-  # Fixed strings from aiAgentsLib.windowsDeniedReferences, plus shapes of credentials and of
-  # runtime-only paths of a Nix host (/run/... including sops-nix's /run/user/<uid>/secrets).
-  # The eval-time assertions cover instruction sections and SKILL.md; this covers every file.
-  scanOf = name: host: bundle:
-    let
-      pkgs = host.pkgs;
-    in
-    pkgs.runCommand "windows-ai-bundle-${name}-scan" { } ''
-      set -uo pipefail
-      fail=0
-      printf '%s\n' ${lib.escapeShellArgs (aiAgentsLib pkgs).windowsDeniedReferences} > denied.txt
-      if ${pkgs.gnugrep}/bin/grep -rnF -f denied.txt ${bundle}; then
-        echo "error: the Windows bundle references Linux-only commands or store paths (above)." >&2
-        fail=1
-      fi
-      if ${pkgs.gnugrep}/bin/grep -rnE \
-        -e '\bgh[pousr]_[A-Za-z0-9]{20,}' \
-        -e '\bsk-[A-Za-z0-9_-]{20,}' \
-        -e '\bxox[abposr]-[A-Za-z0-9-]{10,}' \
-        -e '(^|[^A-Za-z0-9_.-])/run/' \
-        ${bundle}; then
-        echo "error: the Windows bundle contains a credential-shaped string or a /run/ path (above)." >&2
-        fail=1
-      fi
-      links=$(${pkgs.findutils}/bin/find ${bundle} -type l)
-      if [ -n "$links" ]; then
-        echo "error: the Windows bundle contains symlinks: $links" >&2
-        fail=1
-      fi
-      [ "$fail" -eq 0 ] || exit 1
-      touch "$out"
-    '';
-
   perSystem = f: lib.genAttrs systems (system:
     lib.mapAttrs' (name: host: lib.nameValuePair "windows-ai-bundle-${name}" (f name host)) (windowsHosts system));
+
+  bundlesBySystem = perSystem bundleOf;
 in
 {
-  packages = perSystem bundleOf;
-  checks = perSystem (name: host: scanOf name host (bundleOf name host));
+  packages = bundlesBySystem;
+  checks = bundlesBySystem;
 }

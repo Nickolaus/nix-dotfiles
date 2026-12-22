@@ -24,7 +24,9 @@
 #   (https://learn.chatgpt.com/docs/agent-configuration/agents-md); user skills from
 #   $HOME/.agents/skills (https://learn.chatgpt.com/docs/build-skills); and managed defaults
 #   from ~/.codex/managed_config.toml on Windows, layered over the user's own config.toml at
-#   every start (https://learn.chatgpt.com/docs/enterprise/managed-configuration). The user's
+#   every start (https://learn.chatgpt.com/docs/enterprise/managed-configuration). That page
+#   files managed_config.toml under the "legacy device-managed" mechanism and points to Agent
+#   security Defaults for cloud-managed starting values (checked 2026-12-22). The user's
 #   config.toml stays the user's (OWN-1); managed_config.toml is a file Codex only reads.
 let
   inherit (lib) filterAttrs mkOption optionalAttrs types;
@@ -166,15 +168,66 @@ let
     claudeMcpFiles)
   + ''
 
-    # Windows gets copies, never links: a symlink from a WSL path is meaningless there.
-    links=$(find "$out" -type l)
+    chmod -R u+w,a+rX "$out"
+  '' + scanScript);
+
+  # Part of the bundle derivation itself, so an unscanned bundle cannot exist: neither
+  # scripts/windows-apply.sh (which builds and delivers it) nor `nix flake check` (which builds it
+  # as checks.<system>.windows-ai-bundle-<host>) can get one past this. The eval-time assertions
+  # cover instruction sections and SKILL.md; this covers every file and every path:
+  # - fixed strings from aiAgentsLib.windowsDeniedReferences (Linux-only commands, store paths);
+  # - shapes of credentials, and runtime-only paths of a Nix host (/run/..., including
+  #   sops-nix's /run/user/<uid>/secrets);
+  # - symlinks: Windows gets copies, a symlink from a WSL path is meaningless there;
+  # - names Windows cannot hold: reserved characters, a trailing dot or space, reserved device
+  #   names (with or without an extension), and paths that differ only in case (NTFS folders are
+  #   case-insensitive by default)
+  #   (https://learn.microsoft.com/en-us/windows/win32/fileio/naming-a-file).
+  scanScript = ''
+
+    fail=0
+    printf '%s\n' ${lib.escapeShellArgs aiAgentsLib.windowsDeniedReferences} > "$TMPDIR/denied.txt"
+    if ${pkgs.gnugrep}/bin/grep -rnF -f "$TMPDIR/denied.txt" "$out"; then
+      echo "error: the Windows bundle references Linux-only commands or store paths (above)." >&2
+      fail=1
+    fi
+    if ${pkgs.gnugrep}/bin/grep -rnE \
+      -e '\bgh[pousr]_[A-Za-z0-9]{20,}' \
+      -e '\bgithub_pat_[A-Za-z0-9_]{20,}' \
+      -e '\bsk-[A-Za-z0-9_-]{20,}' \
+      -e '\bxox[abposr]-[A-Za-z0-9-]{10,}' \
+      -e '(^|[^A-Za-z0-9_.-])/run/' \
+      "$out"; then
+      echo "error: the Windows bundle contains a credential-shaped string or a /run/ path (above)." >&2
+      fail=1
+    fi
+    links=$(${pkgs.findutils}/bin/find "$out" -type l)
     if [ -n "$links" ]; then
-      echo "windows-ai-bundle: symlinks left in the bundle:" >&2
-      echo "$links" >&2
+      echo "error: the Windows bundle contains symlinks: $links" >&2
+      fail=1
+    fi
+    ${pkgs.findutils}/bin/find "$out" -mindepth 1 -printf '%P\n' > "$TMPDIR/paths.txt"
+    if LC_ALL=C ${pkgs.gnugrep}/bin/grep -nE \
+      -e '[[:cntrl:]:*?"<>|\\]' \
+      -e '[. ](/|$)' \
+      "$TMPDIR/paths.txt"; then
+      echo "error: the Windows bundle has paths Windows cannot hold (reserved character, or a name ending in a dot or space; above)." >&2
+      fail=1
+    fi
+    if LC_ALL=C ${pkgs.gnugrep}/bin/grep -niE '(^|/)(CON|PRN|AUX|NUL|COM[0-9]|LPT[0-9])(\.[^/]*)?(/|$)' "$TMPDIR/paths.txt"; then
+      echo "error: the Windows bundle has reserved Windows device names as file or folder names (above)." >&2
+      fail=1
+    fi
+    dups=$(LC_ALL=C ${pkgs.coreutils}/bin/tr '[:upper:]' '[:lower:]' < "$TMPDIR/paths.txt" | LC_ALL=C ${pkgs.coreutils}/bin/sort | ${pkgs.coreutils}/bin/uniq -d)
+    if [ -n "$dups" ]; then
+      echo "error: the Windows bundle has paths that differ only in case: $dups" >&2
+      fail=1
+    fi
+    if [ "$fail" -ne 0 ]; then
+      echo "windows-ai-bundle: scan failed; nothing was delivered." >&2
       exit 1
     fi
-    chmod -R u+w,a+rX "$out"
-  '');
+  '';
 
   bundleAssertions = lib.optionals enabled [
     {

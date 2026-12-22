@@ -253,7 +253,7 @@
       # Unit tests for the pure helper libraries (hosts/shared/ai-agents-lib.nix,
       # hosts/shared/headroom-lib.nix). `nix flake check` builds these, and
       # scripts/check-config.sh already runs it; never in the pre-commit hook.
-      # Plus the scans of the Windows AI bundles (flake/windows-ai-bundle.nix).
+      # Plus the Windows AI bundles (flake/windows-ai-bundle.nix), whose build runs their scan.
       checks = forAllSystems (system:
         let
           pkgs = nixpkgs.legacyPackages.${system};
