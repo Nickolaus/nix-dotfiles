@@ -479,18 +479,70 @@ function Invoke-AiSync {
 # (https://code.claude.com/docs/en/mcp). Only names recorded in the sidecar
 # windows-state\ai\claude-mcp.json are ever removed or replaced; a server of the same name that
 # this module did not add is a collision. Claude Code writes ~/.claude.json while it runs, so
-# nothing is registered while a claude process exists.
+# nothing is registered while a Claude Code process exists (Test-AiClaudeRunning).
 
 function Get-AiClaudeCli {
-    # The claude executable, or $null. Tests point NIX_DOTFILES_WINDOWS_AI_CLAUDE at a fake.
+    # The claude executable (.exe, or an npm .cmd shim), or $null. Tests point
+    # NIX_DOTFILES_WINDOWS_AI_CLAUDE at a fake.
     if ($env:NIX_DOTFILES_WINDOWS_AI_CLAUDE) { return $env:NIX_DOTFILES_WINDOWS_AI_CLAUDE }
-    $c = Get-Command claude -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
+    $c = Get-Command claude -CommandType Application -All -ErrorAction SilentlyContinue |
+        Where-Object { @('.exe', '.cmd', '.bat') -contains "$($_.Extension)".ToLowerInvariant() } | Select-Object -First 1
     if ($c) { $c.Source } else { $null }
 }
 
+function Resolve-AiClaudeInvocation([string]$Cli) {
+    # How to start the CLI without cmd.exe: { FileName; Prefix } or, when that is impossible, a
+    # string saying why. A .exe (native installer, WinGet) starts directly. An npm .cmd shim would
+    # run through cmd.exe, which re-parses the command line and mangles the JSON argument of
+    # `claude mcp add-json` (quotes, &, |, <, >, ^, %), so its package entry is started instead:
+    # <shim dir>\node_modules\@anthropic-ai\claude-code\ with bin\claude.exe or cli.js under node.
+    $ext = [IO.Path]::GetExtension($Cli).ToLowerInvariant()
+    if ($ext -eq '.exe') { return [pscustomobject]@{ FileName = $Cli; Prefix = @() } }
+    if (@('.cmd', '.bat') -notcontains $ext) { return "claude CLI $Cli is neither an .exe nor an npm .cmd shim" }
+    $dir = Split-Path -Parent $Cli
+    $pkg = Join-Path $dir 'node_modules\@anthropic-ai\claude-code'
+    $exe = Join-Path $pkg 'bin\claude.exe'
+    if (Test-Path -LiteralPath $exe -PathType Leaf) { return [pscustomobject]@{ FileName = $exe; Prefix = @() } }
+    $js = Join-Path $pkg 'cli.js'
+    if (Test-Path -LiteralPath $js -PathType Leaf) {
+        $node = Join-Path $dir 'node.exe'
+        if (-not (Test-Path -LiteralPath $node -PathType Leaf)) {
+            $n = Get-Command node.exe -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
+            $node = if ($n) { $n.Source } else { $null }
+        }
+        if ($node) { return [pscustomobject]@{ FileName = $node; Prefix = @($js) } }
+    }
+    "claude CLI $Cli is a .cmd shim without a Claude Code entry point next to it; cmd.exe would mangle the JSON arguments, so nothing is registered"
+}
+
+function Test-AiClaudeCodeProcess([string]$Path, [string]$Product) {
+    # Whether a process named claude is Claude Code. The Claude desktop app's executable is also
+    # claude.exe and runs in the background all the time; its Claude Code sessions run as separate
+    # claude.exe processes of their own. Observed on Windows 11 (Claude desktop 19.39161 from the
+    # Microsoft Store, Claude Code 2.1.351 from WinGet, 2.1.353 inside the desktop app): the
+    # desktop app's file version ProductName is 'Claude' under WindowsApps\Claude_*, Claude Code's
+    # is 'Claude Code'. A process whose path cannot be read counts as Claude Code (fail safe).
+    if (-not $Path) { return $true }
+    if ($Path -match '\\WindowsApps\\Claude_[^\\]*\\' -or $Product -eq 'Claude') { return $false }
+    $true
+}
+
 function Test-AiClaudeRunning {
-    $name = if ($env:NIX_DOTFILES_WINDOWS_AI_CLAUDE_PROCESS) { $env:NIX_DOTFILES_WINDOWS_AI_CLAUDE_PROCESS } else { 'claude' }
-    [bool](Get-Process -Name $name -ErrorAction SilentlyContinue)
+    # NIX_DOTFILES_WINDOWS_AI_CLAUDE_PROCESS (tests): any process of that name counts.
+    if ($env:NIX_DOTFILES_WINDOWS_AI_CLAUDE_PROCESS) { return [bool](Get-Process -Name $env:NIX_DOTFILES_WINDOWS_AI_CLAUDE_PROCESS -ErrorAction SilentlyContinue) }
+    foreach ($p in @(Get-Process -Name claude -ErrorAction SilentlyContinue)) {
+        $path = $null; $product = $null
+        try {
+            $path = $p.Path
+            if ($path) { $product = [Diagnostics.FileVersionInfo]::GetVersionInfo($path).ProductName }
+        } catch { $null = $_ }
+        if (Test-AiClaudeCodeProcess $path $product) { return $true }
+    }
+    # An npm install runs Claude Code as node.exe ...\node_modules\@anthropic-ai\claude-code\cli.js.
+    foreach ($n in @(Get-CimInstance Win32_Process -Filter "Name = 'node.exe'" -ErrorAction SilentlyContinue)) {
+        if ("$($n.CommandLine)" -match '@anthropic-ai[\\/]claude-code[\\/]') { return $true }
+    }
+    $false
 }
 
 function ConvertTo-AiNativeArg([string]$Value) {
@@ -512,10 +564,14 @@ function ConvertTo-AiNativeArg([string]$Value) {
     $sb.ToString()
 }
 
-function Invoke-AiClaude([string]$Cli, [string[]]$Arguments) {
+function Invoke-AiClaude($Invocation, [string[]]$Arguments) {
+    # Runs in the state folder: no project .mcp.json or local-scope entry can match a name there,
+    # and it is not a folder anyone trusts in Claude Code, where `claude mcp get` does not start
+    # user-scope stdio servers to health-check them (`claude mcp get --help`, 2.1.351).
     $psi = New-Object System.Diagnostics.ProcessStartInfo
-    $psi.FileName = $Cli
-    $psi.Arguments = (@($Arguments | ForEach-Object { ConvertTo-AiNativeArg $_ }) -join ' ')
+    $psi.FileName = $Invocation.FileName
+    $psi.Arguments = (@(@($Invocation.Prefix) + $Arguments | ForEach-Object { ConvertTo-AiNativeArg $_ }) -join ' ')
+    $psi.WorkingDirectory = Get-WsStateDir 'ai'
     $psi.UseShellExecute = $false
     $psi.RedirectStandardOutput = $true
     $psi.RedirectStandardError = $true
@@ -570,14 +626,20 @@ function Sync-AiClaudeMcp {
     $busy = ''
     $cli = $null
     if ($Fix) {
-        $cli = Get-AiClaudeCli
-        if (-not $cli) { $busy = 'claude CLI not found on PATH' }
-        elseif (Test-AiClaudeRunning) { $busy = 'Claude Code is running; it rewrites ~/.claude.json, so MCP registration waits for the next run without it' }
+        $cliPath = Get-AiClaudeCli
+        if (-not $cliPath) { $busy = 'claude CLI not found on PATH' }
+        else {
+            $cli = Resolve-AiClaudeInvocation $cliPath
+            if ($cli -is [string]) { $busy = $cli }
+            elseif (Test-AiClaudeRunning) { $busy = 'Claude Code is running; it rewrites ~/.claude.json, so MCP registration waits for the next run without it' }
+        }
     }
     if (-not $Fix -or $busy) {
         foreach ($p in $plan) { $drift.Add("$($p.Name): $($p.Action) (user scope)") }
         return [pscustomobject]@{ Drift = $drift.ToArray(); Fixed = @(); Collisions = @(); Busy = $busy }
     }
+    # `claude mcp get` has no --scope option (`claude mcp get --help`, 2.1.351); Invoke-AiClaude runs
+    # it where no project or local server can match, so it answers for the user scope.
     try {
         foreach ($p in $plan) {
             $n = $p.Name
@@ -723,4 +785,4 @@ function Uninstall-AiFiles {
     }
 }
 
-Export-ModuleMember -Function Get-AiHealth, Uninstall-AiFiles, Invoke-AiSync, Sync-AiClaudeMcp, ConvertTo-AiNativeArg, Read-AiManifest, Read-AiState, Get-AiBundleDir, Get-AiHomeRoot, Get-AiTreeFiles
+Export-ModuleMember -Function Get-AiHealth, Uninstall-AiFiles, Invoke-AiSync, Sync-AiClaudeMcp, ConvertTo-AiNativeArg, Read-AiManifest, Read-AiState, Get-AiBundleDir, Get-AiHomeRoot, Get-AiTreeFiles, Test-AiClaudeCodeProcess, Resolve-AiClaudeInvocation

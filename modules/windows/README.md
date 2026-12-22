@@ -175,18 +175,31 @@ What goes in is decided in Nix: `aiAgents.windows.targets` (default Claude Code 
 `hosts/shared/ai-agent-catalog.nix`, `home/features/ai/agent-instructions.nix`; assertions keep
 Linux-only tools such as hooks, RTK, Graphify, codebase-memory and store paths out). MCP servers are
 launched with `cmd /c npx -y <pkg>@<version>` and `uvx`; servers that need a token (GitHub) are not in
-the bundle yet. Codex talks to OpenAI directly (no proxy base URL). `flake check` scans the bundle
-for store paths, `/run/` paths, token patterns, symlinks and the Linux-only denylist.
+the bundle yet. Codex talks to OpenAI directly (no proxy base URL). Building the bundle scans it
+(`scanScript` in `windows-bundle.nix`), so `windows-apply.sh` and `nix flake check` cannot get an
+unscanned one: store paths, `/run/` paths, token patterns (including `github_pat_`), symlinks, the
+Linux-only denylist, and names Windows cannot hold (reserved characters, trailing dot or space,
+`CON`/`NUL`/`COM1`-style device names, paths differing only in case) fail the build.
+`install.ps1` copies it to `ai-bundle.new`, verifies every file's hash against the source, and swaps
+it in by rename (robocopy `/MIR` would skip a changed file of unchanged size: every store file has
+the same mtime).
 
 `Ai.psm1` copies the bundle's `home/` byte-exact and records every root it wrote in
 `windows-state\ai\state.json`; only those are ever replaced, pruned or uninstalled, and always to
-`quarantine\<date>\ai\`. It never writes `settings.json`, `config.toml`, `hooks.json`, `.claude.json`
-or anything it does not own: an existing file or folder at a managed path is a collision (WARN),
-identical content is adopted, and junctions (Orca skills) are never entered. Claude Code MCP servers
-go through the `claude` CLI only with `claudeMcp: true`; the sidecar `windows-state\ai\claude-mcp.json`
-lists what it added, and nothing changes while a `claude` process runs. Environment overrides for
-tests: `NIX_DOTFILES_WINDOWS_AI_HOME` (profile root), `NIX_DOTFILES_WINDOWS_AI_BUNDLE`,
-`NIX_DOTFILES_WINDOWS_AI_CLAUDE` (CLI path), `NIX_DOTFILES_WINDOWS_INSTALL` (install root; disables
+`quarantine\<date>\ai\`. Pruning or uninstalling a folder root moves only the files it deployed:
+files you added inside stay where they are, with the folders that hold them. It never writes
+`settings.json`, `config.toml`, `hooks.json`, `.claude.json` or anything it does not own: an existing
+file or folder at a managed path is a collision (WARN), identical content is adopted, and junctions
+or symbolic links (Orca skills) are never entered or moved, at a root or anywhere below it. A root
+that fails (a locked file) is reported as `ai-files` FAIL and stays owned; the others are still
+handled. Claude Code MCP servers go through the `claude` CLI only with `claudeMcp: true`; the sidecar
+`windows-state\ai\claude-mcp.json` lists what it added, and nothing changes while Claude Code runs
+(any `claude.exe` except the Claude desktop app, including the desktop app's own Claude Code
+sessions, or `node` running the npm package). An npm `claude.cmd` shim is bypassed for its package
+entry, because `cmd.exe` would mangle the JSON argument. Environment overrides for tests:
+`NIX_DOTFILES_WINDOWS_AI_HOME` (profile root), `NIX_DOTFILES_WINDOWS_AI_BUNDLE`,
+`NIX_DOTFILES_WINDOWS_AI_CLAUDE` (CLI path), `NIX_DOTFILES_WINDOWS_AI_CLAUDE_PROCESS` (process name
+that counts as a running Claude Code), `NIX_DOTFILES_WINDOWS_INSTALL` (install root; disables
 scheduled-task changes).
 
 ## Conventions
@@ -229,10 +242,16 @@ scheduled-task changes).
   [MCP](https://code.claude.com/docs/en/mcp)). Hooks run in Git Bash on Windows, so the Linux hook
   set is not ported ([hooks](https://code.claude.com/docs/en/hooks)). Codex reads
   `~/.codex/managed_config.toml` over `config.toml`
-  ([managed configuration](https://learn.chatgpt.com/docs/enterprise/managed-configuration)), global
+  ([managed configuration](https://learn.chatgpt.com/docs/enterprise/managed-configuration); the page
+  calls it the "legacy device-managed" mechanism and recommends Agent security Defaults for
+  cloud-managed starting values, checked 2026-12-22), global
   instructions from `~/.codex/AGENTS.md` up to `project_doc_max_bytes` (32 KiB; asserted in Nix)
   ([AGENTS.md](https://learn.chatgpt.com/docs/agent-configuration/agents-md)) and user skills from
   `~/.agents/skills` ([skills](https://learn.chatgpt.com/docs/build-skills)).
+- Observed, not documented: the Claude desktop app's executable is also `claude.exe` (file version
+  ProductName `Claude`, under `WindowsApps\Claude_*`), Claude Code's is `Claude Code`; `claude mcp get`
+  has no `--scope` option (Claude Code 2.1.351), so it runs in the state folder, where no project or
+  local server can match.
 - Not documented by either vendor: launching `npx` through `cmd /c` (npm installs it as a `.cmd`
   shim, which needs a shell to start); `cmd /c npx` checked with npm 11 on Windows 11.
 - `CLAUDE.md` is owned like every other file: notes Claude Code writes into it are replaced by the

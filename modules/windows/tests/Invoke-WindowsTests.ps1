@@ -423,6 +423,26 @@ public static class FakeClaude {
     $env:NIX_DOTFILES_WINDOWS_AI_CLAUDE_PROCESS = "no-such-process-$PID"
     $h = @(Get-AiHealth -Fix)
     Assert-That 'ai: claude mcp fully converged' ((Get-TestCheck $h 'ai-claude-mcp').Level -eq 'FIXED' -and (Test-Path (Join-Path $fakeDb 'other.json'))) ((Get-TestCheck $h 'ai-claude-mcp').Items -join ' | ')
+    $desktopExe = 'C:\Program Files\WindowsApps\Claude_19.39161.4.0_x64__pzs8sxrjxfjjc\app\Claude.exe'
+    Assert-That 'ai: the Claude desktop app is not Claude Code, its Claude Code sessions are' (-not (Test-AiClaudeCodeProcess $desktopExe 'Claude') -and -not (Test-AiClaudeCodeProcess 'C:\Users\u\AppData\Local\AnthropicClaude\app-1.0\claude.exe' 'Claude') -and (Test-AiClaudeCodeProcess 'C:\Users\u\AppData\Local\Microsoft\WinGet\Packages\Anthropic.ClaudeCode_x\claude.exe' 'Claude Code') -and (Test-AiClaudeCodeProcess 'C:\Users\u\AppData\Roaming\Claude\claude-code\2.1.353\f5626b3f7bde\claude.exe' 'Claude Code') -and (Test-AiClaudeCodeProcess 'C:\Users\u\.local\bin\claude.exe' $null) -and (Test-AiClaudeCodeProcess $null $null)) ''
+    # An npm .cmd shim is bypassed: cmd.exe would mangle JSON with & | ^ % < >.
+    $shimDir = Join-Path $tmp 'npm'
+    New-Item -ItemType Directory -Force -Path (Join-Path $shimDir 'node_modules\@anthropic-ai\claude-code\bin') | Out-Null
+    Set-Content (Join-Path $shimDir 'claude.cmd') '@echo off' -Encoding ASCII
+    Copy-Item -LiteralPath $env:NIX_DOTFILES_WINDOWS_AI_CLAUDE -Destination (Join-Path $shimDir 'node_modules\@anthropic-ai\claude-code\bin\claude.exe')
+    $bare = Join-Path $tmp 'bare'
+    New-Item -ItemType Directory -Force -Path $bare | Out-Null
+    Set-Content (Join-Path $bare 'claude.cmd') '@echo off' -Encoding ASCII
+    $inv = Resolve-AiClaudeInvocation (Join-Path $shimDir 'claude.cmd')
+    Assert-That 'ai: a .cmd shim resolves to its package entry, a bare .cmd is refused' ($inv -isnot [string] -and $inv.FileName -like '*\claude-code\bin\claude.exe' -and (Resolve-AiClaudeInvocation (Join-Path $bare 'claude.cmd')) -is [string]) "$inv"
+    $savedCli = $env:NIX_DOTFILES_WINDOWS_AI_CLAUDE
+    $env:NIX_DOTFILES_WINDOWS_AI_CLAUDE = Join-Path $shimDir 'claude.cmd'
+    $mcpJson2 = '{"type":"stdio","command":"cmd","args":["/c","a&b|c^d","%PATH%","<x>"]}'
+    New-TestBundle $v2Files ([ordered]@{ claude = [ordered]@{ roots = $v2Targets.claude.roots; mcpServers = @('ctx', 'other') }; codex = $v2Targets.codex }) ([ordered]@{ ctx = $mcpJson2; other = '{"type":"http","url":"https://example.invalid/mcp"}' })
+    $h = @(Get-AiHealth -Fix)
+    $reg = if (Test-Path (Join-Path $fakeDb 'ctx.json')) { [IO.File]::ReadAllText((Join-Path $fakeDb 'ctx.json')) } else { '' }
+    Assert-That 'ai: through a .cmd shim the JSON arrives unchanged' ($reg -ceq $mcpJson2 -and (Get-TestCheck $h 'ai-claude-mcp').Level -eq 'FIXED') "$reg | $((Get-TestCheck $h 'ai-claude-mcp').Items -join ' | ')"
+    $env:NIX_DOTFILES_WINDOWS_AI_CLAUDE = $savedCli
     Set-TestAiPolicy '{"claudeMcp":false}'
     $h = @(Get-AiHealth -Fix)
     Assert-That 'ai: turning claudeMcp off removes exactly what it registered' (-not (Test-Path (Join-Path $fakeDb 'ctx.json')) -and -not (Test-Path (Join-Path $fakeDb 'other.json')) -and (Get-TestCheck @(Get-AiHealth) 'ai-claude-mcp').Level -eq 'SKIP') ''
