@@ -289,7 +289,12 @@ in
       ".pi/agent/extensions/rtk.ts".source = piExtensionSource;
     };
 
-    agentInstructions.text = rtkInstructions;
+    # Linux-only: the commands named here are Nix-installed helpers.
+    agentInstructions.sections = [{
+      name = "rtk";
+      text = rtkInstructions;
+      platforms = [ "linux" "darwin" ];
+    }];
 
     # Self-cleaning, default-on (opt-out) activation for the Claude hook -- mirrors the
     # hosts/shared/claude-code.nix pattern from earlier this session: the script always

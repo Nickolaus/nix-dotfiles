@@ -147,11 +147,12 @@ let
   # Claude Code reads the equivalent from CLAUDE.md. None of these mutate
   # app-owned settings/MCP state, so -- unlike the Claude plugin/hook install
   # below -- they're safe to enable unconditionally.
-  cavemanSkillFile = cavemanSrc + "/skills/caveman/SKILL.md";
+  cavemanSkillRel = "skills/caveman/SKILL.md";
+  cavemanSkillFile = cavemanSrc + "/${cavemanSkillRel}";
   cavemanDefaultInstructions = ''
     This skill activates by default at the start of every session -- no trigger
     phrase needed. What follows is the pinned caveman skill definition itself,
-    verbatim from ${cavemanSkillFile}, which governs style, intensity, and when
+    verbatim from ${aiSources.provenance "caveman" cavemanSkillRel}, which governs style, intensity, and when
     to drop it for the rest of the session.
 
     ${builtins.readFile cavemanSkillFile}
@@ -175,7 +176,10 @@ in
 
   # Every agent reads the same global instructions, so Claude Code gets the
   # ruleset here as well as from the SessionStart hook.
-  config.agentInstructions.text = lib.mkBefore cavemanDefaultInstructions;
+  config.agentInstructions.sections = lib.mkBefore [{
+    name = "caveman";
+    text = cavemanDefaultInstructions;
+  }];
 
   config.home.activation.cavemanClaudeHooks = lib.hm.dag.entryAfter [ "writeBoundary" ] ''
     PATH="${perUserSystemProfileBin}:$PATH"

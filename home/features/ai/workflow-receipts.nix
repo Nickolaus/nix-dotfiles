@@ -233,6 +233,11 @@ in
       aiReceiptStatus
     ];
 
-    agentInstructions.text = receiptInstructions;
+    # Linux-only: the commands named here are Nix-installed helpers.
+    agentInstructions.sections = [{
+      name = "workflow-receipts";
+      text = receiptInstructions;
+      platforms = [ "linux" "darwin" ];
+    }];
   };
 }
