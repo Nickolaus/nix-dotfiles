@@ -202,6 +202,7 @@ try {
     $aiState = Join-Path $env:NIX_DOTFILES_WINDOWS_STATE 'ai\state.json'
     $aiHostJson = Join-Path $hostCfg 'ai\ai.json'
     $utf8 = New-Object System.Text.UTF8Encoding $false
+    $storeTime = New-Object DateTime 1970, 1, 1, 0, 0, 1, ([DateTimeKind]::Utc)
     function Set-TestAiPolicy([string]$Json) { New-Item -ItemType Directory -Force -Path (Split-Path -Parent $aiHostJson) | Out-Null; Set-Content $aiHostJson $Json -Encoding UTF8 }
     function Get-TestCheck($Results, [string]$Name) { @($Results | Where-Object Check -eq $Name)[0] }
     function Get-TestQuarantined([string]$Rel) { @(Get-ChildItem -LiteralPath (Join-Path $env:NIX_DOTFILES_WINDOWS_STATE 'quarantine') -Recurse -Force -ErrorAction SilentlyContinue | Where-Object { $_.FullName -like "*\ai\$Rel*" }) }
@@ -219,7 +220,8 @@ try {
         }
         $m = [ordered]@{ schemaVersion = 1; host = 'testhost'; repoRev = 'abc1234'; targets = $Targets }
         [IO.File]::WriteAllText((Join-Path $aiBundle 'manifest.json'), ($m | ConvertTo-Json -Depth 5), $utf8)
-        Get-ChildItem -LiteralPath $aiBundle -Recurse -File | ForEach-Object { $_.IsReadOnly = $true }
+        # Every Nix store file has mtime 1970-01-01T00:00:01Z: equal sizes and times must not hide a change.
+        Get-ChildItem -LiteralPath $aiBundle -Recurse -File | ForEach-Object { $_.LastWriteTimeUtc = $storeTime; $_.IsReadOnly = $true }
     }
     $nonAscii = "# Rules`n" + [string][char]0xE9 + " caf" + [char]0xE9 + "`nlast line`n"
     $v1Files = [ordered]@{
@@ -395,6 +397,16 @@ public static class FakeClaude {
     $out = & $runInstall @('-AiBundle', $aiBundle)
     $instManifest = Join-Path $testInstall 'ai-bundle\manifest.json'
     Assert-That 'install: -AiBundle mirrors the bundle, files writable' ((Test-Path $instManifest) -and -not (Get-Item (Join-Path $testInstall 'ai-bundle\home\.claude\CLAUDE.md')).IsReadOnly) $out
+    $v1Same = [ordered]@{}; foreach ($k in $v1Files.Keys) { $v1Same[$k] = $v1Files[$k] }
+    $v1Same['.claude/CLAUDE.md'] = $nonAscii.Replace('last line', 'next line')
+    New-TestBundle $v1Same $v1Targets
+    New-Item -ItemType Directory -Force -Path (Join-Path $testInstall 'ai-bundle.new'), (Join-Path $testInstall 'modules.old') | Out-Null
+    Set-Content (Join-Path $testInstall 'ai-bundle.new\junk.txt') 'interrupted' -Encoding ASCII
+    $out = & $runInstall @('-AiBundle', $aiBundle)
+    $instClaude = Get-Item -LiteralPath (Join-Path $testInstall 'ai-bundle\home\.claude\CLAUDE.md')
+    $leftovers = @(Get-ChildItem -LiteralPath $testInstall -Directory | Where-Object { $_.Name -like '*.new' -or $_.Name -like '*.old' } | ForEach-Object Name)
+    Assert-That 'install: a changed file of the same size and mtime (1970) is replaced' ([IO.File]::ReadAllText($instClaude.FullName) -ceq $v1Same['.claude/CLAUDE.md'] -and $instClaude.LastWriteTimeUtc -eq $storeTime -and $instClaude.Length -eq $utf8.GetByteCount($nonAscii)) $out
+    Assert-That 'install: leftovers of an interrupted swap are cleaned up' ($leftovers.Count -eq 0 -and -not (Test-Path (Join-Path $testInstall 'ai-bundle\junk.txt'))) ($leftovers -join ',')
     $out = & $runInstall @()
     Assert-That 'install: without -AiBundle the installed bundle stays, with a warning' ((Test-Path $instManifest) -and $out -match 'keeping the installed AI bundle') $out
     $wrong = Join-Path $tmp 'wrongbundle'

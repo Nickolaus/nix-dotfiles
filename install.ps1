@@ -4,12 +4,12 @@
 .DESCRIPTION
     1. Takes modules\windows and hosts\<host>\windows from a local checkout (-Source, or the folder this
        script is in) or downloads them from GitHub (-Ref) when run as a one-liner.
-    2. Mirrors them to %LOCALAPPDATA%\nix-dotfiles\windows (code + host config; staged next to
-       it and swapped in as a whole on every run).
+    2. Copies them to %LOCALAPPDATA%\nix-dotfiles\windows (code + host config; staged next to it,
+       verified by hash and swapped in as a whole on every run).
        Mutable state stays in %LOCALAPPDATA%\nix-dotfiles\windows-state.
     3. Registers the scheduled task 'nix-dotfiles-windows-health' (normal rights; at logon and weekly,
        catch-up when a run was missed) unless -NoTask.
-    3a. With -AiBundle, mirrors the Nix-built AI bundle (nix build .#windows-ai-bundle-<host>) to
+    3a. With -AiBundle, copies the Nix-built AI bundle the same way (nix build .#windows-ai-bundle-<host>) to
        <install root>\ai-bundle; without it, the previously installed bundle stays (with a warning).
        The bundle is only built in WSL, so the GitHub one-liner never changes it.
     4. Applies the declared state once (Test-WindowsHealth.ps1 -Fix) unless -NoApply.
@@ -80,10 +80,36 @@ param(
 
     function Write-Step([string]$Text) { Write-Host "==> $Text" -ForegroundColor Cyan }
 
-    function Invoke-Mirror([string]$From, [string]$To, [string[]]$Extra = @()) {
-        robocopy $From $To /MIR /NFL /NDL /NJH /NJS /NP /R:1 /W:1 @Extra | Out-Null
+    function Get-TreeHashes([string]$Dir) {
+        # Relative path -> SHA256 of every file below $Dir. The trees copied here hold no junctions
+        # (a checkout's modules\windows, hosts\<host>\windows, or a Nix-built bundle without symlinks).
+        $base = (Get-Item -LiteralPath $Dir).FullName.TrimEnd('\')
+        $map = @{}
+        foreach ($f in @(Get-ChildItem -LiteralPath $Dir -Recurse -File -Force)) {
+            $map[$f.FullName.Substring($base.Length + 1)] = (Get-FileHash -LiteralPath $f.FullName -Algorithm SHA256).Hash
+        }
+        $map
+    }
+
+    function Copy-Tree([string]$From, [string]$To) {
+        # Copies $From into the not yet existing $To inside the staging folder and verifies every file by
+        # hash. Copying into an empty target matters: robocopy treats files with equal size and timestamp
+        # as unchanged and skips them
+        # (https://learn.microsoft.com/en-us/windows-server/administration/windows-commands/robocopy),
+        # and every file in the Nix store carries the same mtime (1970-01-01T00:00:01Z, observed), so a
+        # mirror over an existing copy would miss a changed bundle file of unchanged size. The hash check
+        # turns any other incomplete copy into an error before the staged tree is swapped in.
+        if (Test-Path -LiteralPath $To) { throw "Copy-Tree target $To already exists" }
+        # /A-:R: Nix store files are read-only; the installed copy must stay replaceable.
+        robocopy $From $To /E /A-:R /NFL /NDL /NJH /NJS /NP /R:1 /W:1 | Out-Null
         if ($LASTEXITCODE -ge 8) { throw "robocopy $From -> $To failed with exit code $LASTEXITCODE" }
         $global:LASTEXITCODE = 0
+        $want = Get-TreeHashes $From
+        $have = Get-TreeHashes $To
+        $bad = @($want.Keys | Where-Object { $have[$_] -ne $want[$_] })
+        if ($bad.Count -or $have.Count -ne $want.Count) {
+            throw "copy of $From is incomplete ($($have.Count) of $($want.Count) files, $($bad.Count) differ); install left unchanged"
+        }
     }
 
     function Get-SourceRev([string]$Dir) {
@@ -159,9 +185,9 @@ param(
         #    swap it in, so an interrupted install never leaves new modules with an old or missing host config.
         Write-Step "Installing to $installRoot (host: $HostName)"
         if (Test-Path -LiteralPath $staging) { Remove-Item -LiteralPath $staging -Recurse -Force }
-        Invoke-Mirror $modules (Join-Path $staging 'modules')
+        Copy-Tree $modules (Join-Path $staging 'modules')
         $hostTarget = Join-Path $staging 'host'
-        if ($declared) { Invoke-Mirror $hostDir $hostTarget }
+        if ($declared) { Copy-Tree $hostDir $hostTarget }
         else { New-Item -ItemType Directory -Path $hostTarget | Out-Null }
         # 2a. AI bundle: part of the staged tree, replaced only when a new one is given.
         $aiTarget = Join-Path $installRoot 'ai-bundle'
@@ -170,13 +196,12 @@ param(
             $m = Read-AiBundleManifest $AiBundle
             if ("$($m.host)" -ne $HostName) { throw "AI bundle $AiBundle is for host '$($m.host)', not '$HostName'" }
             Write-Step "Installing AI bundle (rev $($m.repoRev)) to $aiTarget"
-            # Nix store files are read-only: clear the attribute so the installed copy stays replaceable.
-            Invoke-Mirror $AiBundle $aiStaged @('/A-:R')
+            Copy-Tree $AiBundle $aiStaged
         } elseif (Test-Path -LiteralPath (Join-Path $aiTarget 'manifest.json')) {
             $old = Read-AiBundleManifest $aiTarget
             Write-Warning ("No -AiBundle: keeping the installed AI bundle (rev $($old.repoRev)). " +
                 'Only scripts/windows-apply.sh in WSL builds a new one.')
-            Invoke-Mirror $aiTarget $aiStaged
+            Copy-Tree $aiTarget $aiStaged
         }
         [ordered]@{ hostName = $HostName; source = $origin; rev = $rev; installedAt = (Get-Date -Format s) } |
             ConvertTo-Json | Set-Content -LiteralPath (Join-Path $staging 'install.json') -Encoding UTF8
