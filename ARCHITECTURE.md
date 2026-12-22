@@ -9,6 +9,8 @@ nix-dotfiles/
 ├── flake.nix                      # Main flake configuration with outputs
 ├── install.sh                     # Cross-platform installation script
 ├── install.ps1                    # Windows installer: modules/windows + hosts/<host>/windows
+├── flake/                         # Flake helpers imported by flake.nix (windows-ai-bundle.nix: the
+│                                  #   packages/checks windows-ai-bundle-<host> for WSL hosts)
 │
 ├── images/                        # System images (ISOs, VM images, disk images)
 │   ├── README.md                  # Images directory documentation
@@ -46,6 +48,7 @@ nix-dotfiles/
 │       ├── determinate-darwin.nix # Determinate Nix store policy for the macOS host (nix.custom.conf + collector)
 │       ├── nix-settings-nixos.nix # Nix store policy and GC for the NixOS hosts (nix.settings)
 │       ├── nix-caches.nix         # The binary cache list both platform files render
+│       ├── ai-agents-windows.nix  # aiAgents.windows.*: which AI clients a WSL host renders for native Windows
 │       └── fonts.nix              # Font configuration
 │
 ├── home/                          # Home Manager configurations
@@ -62,7 +65,7 @@ nix-dotfiles/
 │       ├── editors/               # Text editors (nvim)
 │       ├── terminals/             # Terminal applications (tmux, wezterm, ghostty)
 │       ├── development/           # Development tools (go, php)
-│       ├── ai/                    # AI & ML tools (ollama)
+│       ├── ai/                    # AI & ML tools (ollama); agent instructions, windows-bundle.nix (Windows AI bundle)
 │       ├── darwin/                # macOS-specific user configurations
 │       │   ├── default.nix        # Imports darwin features and packages
 │       │   ├── packages.nix       # macOS-specific packages
@@ -92,6 +95,7 @@ nix-dotfiles/
         ├── startmenu/             # Start menu categories, junk shortcuts, pins
         ├── settings/              # Declared registry and app settings
         ├── packages/              # One app = one Windows package manager
+        ├── ai/                    # Deploys the Nix-built AI bundle (Claude Code, Codex) as owned files
         └── tests/                 # Regression tests (PowerShell 5.1 and 7)
 ```
 
@@ -175,6 +179,7 @@ OS-specific packages and features clearly separated in `darwin/` and `linux/` di
 ```
 flake.nix → hosts/{zoidberg,farnsworth} → modules/{darwin,nixos}
 install.ps1 → hosts/<host>/windows (JSON) + modules/windows (PowerShell)   # Windows side, outside Nix
+flake.nix → windows-ai-bundle-<host> (Nix, in WSL) → install.ps1 -AiBundle → modules/windows/ai   # Windows AI files
 ```
 
 ### User Configuration
@@ -351,6 +356,7 @@ sudo determinate-nixd status
 - **System:** PowerShell modules, not Nix: `modules/windows/` (mechanism) + `hosts/<host>/windows/` (values)
 - **Apply:** `install.ps1` (one-liner from GitHub, or from a checkout) or `scripts/windows-apply.sh` from WSL
 - **Guard:** scheduled health check (`Test-WindowsHealth.ps1`); see `modules/windows/README.md`
+- **AI agents:** rendered by Nix in WSL (`nix build .#windows-ai-bundle-<host>`), installed by `scripts/windows-apply.sh`, deployed and checked by the `ai` feature
 
 ## Configuration Files
 
