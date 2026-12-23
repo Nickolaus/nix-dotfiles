@@ -49,7 +49,7 @@ let
   '';
 in
 {
-  # Linux-only: the MCP server and its scoping wrapper exist only on a Nix host.
+  # Nix hosts only: the MCP server and its scoping wrapper exist only on a Nix host.
   agentInstructions.sections = [{
     name = "codebase-memory";
     text = codebaseMemoryInstructions;

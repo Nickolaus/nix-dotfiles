@@ -289,7 +289,7 @@ in
       ".pi/agent/extensions/rtk.ts".source = piExtensionSource;
     };
 
-    # Linux-only: the commands named here are Nix-installed helpers.
+    # Nix hosts only: the commands named here are Nix-installed helpers.
     agentInstructions.sections = [{
       name = "rtk";
       text = rtkInstructions;

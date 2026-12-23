@@ -619,7 +619,7 @@ in
         cfg.skills
       # A skill that may reach native Windows must not tell the agent to run what only a Nix
       # host provides. SKILL.md and generated extraFiles are checked here; every other file of
-      # a source skill is scanned in the built bundle (flake/windows-ai-bundle.nix).
+      # a source skill is scanned in the built bundle (home/features/ai/windows-bundle.nix).
       ++ lib.mapAttrsToList
         (name: skill:
           let

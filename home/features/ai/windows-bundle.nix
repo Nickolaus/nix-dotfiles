@@ -48,9 +48,13 @@ let
   # and native Windows has no equivalent yet. Rendering it anyway would register a server that
   # fails its handshake in every session (PLAT-1).
   windowsServers = filterAttrs
-    (_: server: server.enabled && builtins.elem "windows" server.platforms && server.bearerTokenEnvVar == null)
+    (_: server: server.enabled && builtins.elem "windows" server.platforms)
     aiCfg.mcpServers;
-  serversFor = target: filterAttrs (_: server: builtins.elem target server.targets) windowsServers;
+  serversFor = target: filterAttrs
+    (_: server: builtins.elem target server.targets
+      # The effective value: a per-target override can add a token too.
+      && (aiAgentsLib.effectiveServerFor target server).bearerTokenEnvVar == null)
+    windowsServers;
 
   # The stdio command comes from `launcher` only; ai-agents.nix asserts every Windows-eligible
   # stdio server has one and no per-target command/args override.
@@ -160,7 +164,7 @@ let
         cp -L ${entry.source} ${dest}
       '' else ''
         mkdir -p ${dest}
-        cp -rL --no-preserve=mode ${entry.source}/. ${dest}/
+        cp -rL ${entry.source}/. ${dest}/
       '')
     allRoots
   + lib.concatStringsSep "\n" (lib.mapAttrsToList
@@ -194,7 +198,9 @@ let
     if ${pkgs.gnugrep}/bin/grep -rnE \
       -e '\bgh[pousr]_[A-Za-z0-9]{20,}' \
       -e '\bgithub_pat_[A-Za-z0-9_]{20,}' \
-      -e '\bsk-[A-Za-z0-9_-]{20,}' \
+      -e '\b(ctx7)?sk-[A-Za-z0-9_-]{20,}' \
+      -e '\bAKIA[0-9A-Z]{16}\b' \
+      -e '-----BEGIN [A-Z ]*PRIVATE KEY-----' \
       -e '\bxox[abposr]-[A-Za-z0-9-]{10,}' \
       -e '(^|[^A-Za-z0-9_.-])/run/' \
       "$out"; then

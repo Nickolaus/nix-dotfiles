@@ -131,17 +131,23 @@ param(
         $j
     }
 
+    # An install interrupted between the two renames of the swap left only .old: put it back first, so the
+    # installed AI bundle and the uninstall module are found.
+    if ((Test-Path -LiteralPath $retired) -and -not (Test-Path -LiteralPath $installRoot)) { Move-Item -LiteralPath $retired -Destination $installRoot }
+
     if ($Uninstall) {
-        # AI files in the profile first, with the installed module (it knows what it owns).
+        # The task first, or a run in between would deploy the AI files again.
+        if ($manageTask -and (Get-ScheduledTask -TaskName $taskName -ErrorAction SilentlyContinue)) {
+            Unregister-ScheduledTask -TaskName $taskName -Confirm:$false -ErrorAction Stop
+            Write-Step "Removed scheduled task $taskName"
+        }
+        # Then the AI files in the profile, with the installed module (it knows what it owns).
         $aiModule = Join-Path $installRoot 'modules\ai\Ai.psm1'
         if (Test-Path -LiteralPath $aiModule) {
             Import-Module (Join-Path $installRoot 'modules\WindowsSetup.psm1') -Force
             Import-Module $aiModule -Force
             foreach ($q in @(Uninstall-AiFiles)) { Write-Step "Moved $($q.Root) to $(if ($q.Quarantine) { $q.Quarantine } else { 'nowhere (unregistered)' })" }
-        }
-        if ($manageTask -and (Get-ScheduledTask -TaskName $taskName -ErrorAction SilentlyContinue)) {
-            Unregister-ScheduledTask -TaskName $taskName -Confirm:$false -ErrorAction Stop
-            Write-Step "Removed scheduled task $taskName"
+            if (Test-AiStillOwned) { throw "Some AI files or MCP servers could not be removed (see the warnings above). $installRoot is kept: fix the cause and run -Uninstall again." }
         }
         foreach ($d in $installRoot, $staging, $retired) {
             if (Test-Path -LiteralPath $d) { Remove-Item -LiteralPath $d -Recurse -Force; Write-Step "Removed $d" }
@@ -198,10 +204,16 @@ param(
             Write-Step "Installing AI bundle (rev $($m.repoRev)) to $aiTarget"
             Copy-Tree $AiBundle $aiStaged
         } elseif (Test-Path -LiteralPath (Join-Path $aiTarget 'manifest.json')) {
-            $old = Read-AiBundleManifest $aiTarget
-            Write-Warning ("No -AiBundle: keeping the installed AI bundle (rev $($old.repoRev)). " +
-                'Only scripts/windows-apply.sh in WSL builds a new one.')
-            Copy-Tree $aiTarget $aiStaged
+            # An unusable installed bundle must not block an update of the modules.
+            $old = $null; $why = ''
+            try { $old = Read-AiBundleManifest $aiTarget } catch { $why = $_.Exception.Message }
+            if ($old -and "$($old.host)" -ne $HostName) { $why = "it is for host '$($old.host)'" }
+            if ($why) { Write-Warning "Dropping the installed AI bundle ($why). Run scripts/windows-apply.sh in WSL to deliver a new one." }
+            else {
+                Write-Warning ("No -AiBundle: keeping the installed AI bundle (rev $($old.repoRev)). " +
+                    'Only scripts/windows-apply.sh in WSL builds a new one.')
+                Copy-Tree $aiTarget $aiStaged
+            }
         }
         [ordered]@{ hostName = $HostName; source = $origin; rev = $rev; installedAt = (Get-Date -Format s) } |
             ConvertTo-Json | Set-Content -LiteralPath (Join-Path $staging 'install.json') -Encoding UTF8

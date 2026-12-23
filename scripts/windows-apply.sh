@@ -75,7 +75,9 @@ fi
 ai_args=()
 if [[ "$ai" == true && "$uninstall" == false ]]; then
     system=$(nix eval --raw --impure --expr 'builtins.currentSystem')
-    if nix eval --json ".#packages.$system" --apply builtins.attrNames | grep -qF "\"windows-ai-bundle-$host\""; then
+    # Assigned first: inside the condition a failed evaluation would look like "no bundle".
+    packages=$(nix eval --json ".#packages.$system" --apply builtins.attrNames)
+    if grep -qF "\"windows-ai-bundle-$host\"" <<<"$packages"; then
         echo "==> Building .#windows-ai-bundle-$host" >&2
         bundle=$(nix build --no-link --print-out-paths ".#windows-ai-bundle-$host")
         ai_args=(-AiBundle "$(wslpath -w "$bundle")")

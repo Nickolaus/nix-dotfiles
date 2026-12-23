@@ -54,11 +54,16 @@ rec {
   # "windows", and every file of the Windows bundle -- must not mention them, because the
   # agent there would be told to run something that does not exist. Checked at eval
   # (agent-instructions.nix, ai-agent-catalog.nix) and again over the built bundle
-  # (flake/windows-ai-bundle.nix), both from this one list. `/nix/store/` also keeps store
+  # (home/features/ai/windows-bundle.nix), both from this one list. `/nix/store/` also keeps store
   # paths, which change on every rebuild and mean nothing on Windows, out of the bundle.
   windowsDeniedReferences = [
     "ai-receipt-log"
+    "ai-receipt-status"
     "hit-gate"
+    "rtk gain"
+    "codex-ai-status"
+    "chonkie-status"
+    "crawl4ai-server"
     "graphify-ensure"
     "graphify-onboard"
     "mcp-profile-"

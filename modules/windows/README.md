@@ -122,8 +122,8 @@ when the set of warnings changed since the last run.
 | `ai-bundle` | FAIL | AI bundle missing or invalid while files are owned or `requireBundle` is set (else SKIP) | -- |
 | `ai-bundle-stale` | WARN | the bundle was built from another revision than the installed modules | -- |
 | `ai-files` | FAIL | an owned AI file is missing, differs, or is no longer in the bundle | copies from the bundle; replaced and pruned files go to quarantine |
-| `ai-claude-mcp` | FAIL | Claude Code user-scope MCP servers differ from the bundle (only with `claudeMcp`) | `claude mcp add-json` / `remove`, never while Claude Code runs |
-| `ai-collision` | WARN | a managed path or MCP name is held by something this module does not own (junction, own skill, extra file) | left alone; `collision: quarantine` moves unmanaged real files aside, never junctions |
+| `ai-claude-mcp` | FAIL | the MCP servers this module registered (its sidecar, not a live query) differ from the bundle (only with `claudeMcp`) | `claude mcp add-json` / `remove`, never while Claude Code runs |
+| `ai-collision` | WARN | a managed path or MCP name is held by something this module does not own (junction, own skill, extra file) | left alone; `collision: quarantine` moves unmanaged real files aside where the bundle has a file or folder of that name, never junctions or extra files |
 | `error` | FAIL | a feature check crashed (message and location in the report) | -- |
 
 ## Workflows
@@ -135,7 +135,7 @@ when the set of warnings changed since the last run.
   junction, a hand-made skill). Rename one of them, or set `collision: quarantine` in
   `hosts/<host>/windows/ai/ai.json` to move a real file or folder aside (junctions are never touched).
 - **An AI file was edited in the profile:** `-Fix` restores it; the edited copy is in
-  `quarantine\<date>\ai\`.
+  `quarantine\<date_time>\ai\`.
 - **New app shows up under `uncategorized`:** add its display name to
   `hosts/<host>/windows/startmenu/category-rules.json`, then re-install.
 - **`junk` lists a shortcut:** review it; either `Invoke-StartMenuJunk.ps1 -Apply` (moves it to
@@ -157,7 +157,7 @@ when the set of warnings changed since the last run.
 The AI agent setup (global instructions, skills, MCP servers) is declared once in Nix for every
 host. For a WSL host with `aiAgents.windows.enable` (`hosts/shared/ai-agents-windows.nix`), the flake
 also renders it for native Windows: `nix build .#windows-ai-bundle-<host>`
-(`home/features/ai/windows-bundle.nix`, packaged and scanned by `flake/windows-ai-bundle.nix`). The
+(`home/features/ai/windows-bundle.nix`, packaged by `flake/windows-ai-bundle.nix`). The
 bundle holds real files only:
 
 | Bundle path | Deployed to (`%USERPROFILE%`) | Source |
@@ -180,14 +180,18 @@ the bundle yet. Codex talks to OpenAI directly (no proxy base URL). Building the
 unscanned one: store paths, `/run/` paths, token patterns (including `github_pat_`), symlinks, the
 Linux-only denylist, and names Windows cannot hold (reserved characters, trailing dot or space,
 `CON`/`NUL`/`COM1`-style device names, paths differing only in case) fail the build.
-`install.ps1` copies it to `ai-bundle.new`, verifies every file's hash against the source, and swaps
-it in by rename (robocopy `/MIR` would skip a changed file of unchanged size: every store file has
+`install.ps1` copies it into the staged install tree, verifies every file's hash against the source,
+and swaps the whole tree in by rename (robocopy `/MIR` would skip a changed file of unchanged size: every store file has
 the same mtime).
 
 `Ai.psm1` copies the bundle's `home/` byte-exact and records every root it wrote in
 `windows-state\ai\state.json`; only those are ever replaced, pruned or uninstalled, and always to
-`quarantine\<date>\ai\`. Pruning or uninstalling a folder root moves only the files it deployed:
-files you added inside stay where they are, with the folders that hold them. It never writes
+`quarantine\<date_time>\ai\`. Pruning or uninstalling a folder root moves only the files it deployed:
+files you added inside stay where they are, with the folders that hold them. The state is written
+before the first copy, so a killed run is resumed, not reported as a collision. A corrupt
+`state.json` is kept as `state.json.corrupt-<date_time>` and ownership is rebuilt from identical
+content; one that cannot be read stops the run. `-Uninstall` keeps the installed copy and fails while
+anything owned is left, so it can be run again. It never writes
 `settings.json`, `config.toml`, `hooks.json`, `.claude.json` or anything it does not own: an existing
 file or folder at a managed path is a collision (WARN), identical content is adopted, and junctions
 or symbolic links (Orca skills) are never entered or moved, at a root or anywhere below it. A root

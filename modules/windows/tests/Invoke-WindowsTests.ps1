@@ -185,7 +185,8 @@ try {
     try {
         $global:ErrorActionPreference = 'Continue'
         Import-Module (Join-Path $mods 'packages\Packages.psm1') -Force
-        $lax = @('WindowsSetup', 'StartMenu', 'Settings', 'Packages' | Where-Object { (& (Get-Module $_) { $ErrorActionPreference }) -ne 'Stop' })
+        Import-Module (Join-Path $mods 'ai\Ai.psm1') -Force
+        $lax = @('WindowsSetup', 'StartMenu', 'Settings', 'Packages', 'Ai' | Where-Object { (& (Get-Module $_) { $ErrorActionPreference }) -ne 'Stop' })
     } finally { $global:ErrorActionPreference = $savedPreference }
     Assert-That 'modules: stop on errors for any caller' ($lax.Count -eq 0) ($lax -join ',')
 
@@ -448,6 +449,71 @@ public static class FakeClaude {
     Assert-That 'ai: turning claudeMcp off removes exactly what it registered' (-not (Test-Path (Join-Path $fakeDb 'ctx.json')) -and -not (Test-Path (Join-Path $fakeDb 'other.json')) -and (Get-TestCheck @(Get-AiHealth) 'ai-claude-mcp').Level -eq 'SKIP') ''
     Set-TestAiPolicy '{"_comment":"defaults only"}'
 
+    # Ownership edge cases, on a profile, bundle and state of their own.
+    $savedAi = @($aiHome, $aiBundle, $aiState, $env:NIX_DOTFILES_WINDOWS_STATE)
+    $aiHome = Join-Path $tmp 'edgehome'; $aiBundle = Join-Path $tmp 'edgebundle'
+    $env:NIX_DOTFILES_WINDOWS_AI_HOME = $aiHome; $env:NIX_DOTFILES_WINDOWS_AI_BUNDLE = $aiBundle
+    $env:NIX_DOTFILES_WINDOWS_STATE = Join-Path $tmp 'edgestate'
+    $aiState = Join-Path $env:NIX_DOTFILES_WINDOWS_STATE 'ai\state.json'
+    $one = Join-Path $aiHome '.claude\skills\one'
+    $edgeTargets = [ordered]@{ claude = [ordered]@{ roots = @('.claude/skills/one'); mcpServers = @() } }
+    $edge = { param([System.Collections.IDictionary]$Files) $m = [ordered]@{}; foreach ($k in $Files.Keys) { $m[".claude/skills/one/$k"] = $Files[$k] }; New-TestBundle $m $edgeTargets }
+    $ownedNow = { @((Get-Content $aiState -Raw -Encoding UTF8 | ConvertFrom-Json).files) }
+
+    & $edge ([ordered]@{ 'SKILL.md' = "one`n" })
+    $null = Get-AiHealth -Fix
+    [IO.File]::WriteAllText((Join-Path $one 'notes.md'), 'mine', $utf8)
+    & $edge ([ordered]@{ 'SKILL.md' = "one`n"; 'notes.md' = "theirs`n" })
+    $h = @(Get-AiHealth -Fix)
+    Assert-That 'ai: a user file the bundle later names is a collision, not replaced' ([IO.File]::ReadAllText((Join-Path $one 'notes.md')) -eq 'mine' -and (& $ownedNow) -notcontains '.claude\skills\one\notes.md' -and @((Get-TestCheck $h 'ai-collision').Items | Where-Object { $_ -like '*one\notes.md exists and is not managed*' }).Count -eq 1) ((Get-TestCheck $h 'ai-collision').Items -join ' | ')
+    Set-TestAiPolicy '{"collision":"quarantine"}'
+    $null = Get-AiHealth -Fix
+    $kept = @(Get-ChildItem -LiteralPath (Join-Path $env:NIX_DOTFILES_WINDOWS_STATE 'quarantine') -Recurse -File -Force -Filter 'notes.md')
+    Assert-That 'ai: collision=quarantine replaces it and keeps the user copy' ([IO.File]::ReadAllText((Join-Path $one 'notes.md')) -eq "theirs`n" -and $kept.Count -eq 1 -and [IO.File]::ReadAllText($kept[0].FullName) -eq 'mine') "kept=$($kept.Count)"
+    Set-TestAiPolicy '{"_comment":"defaults only"}'
+
+    # A bundle path that changes from file to folder and back.
+    & $edge ([ordered]@{ 'SKILL.md' = "one`n"; 'ref' = "file`n" })
+    $null = Get-AiHealth -Fix
+    & $edge ([ordered]@{ 'SKILL.md' = "one`n"; 'ref/a.md' = "folder`n" })
+    $l1 = (Get-TestCheck @(Get-AiHealth -Fix) 'ai-files').Level; $l2 = (Get-TestCheck @(Get-AiHealth) 'ai-files').Level
+    $asFolder = Test-Path -LiteralPath (Join-Path $one 'ref\a.md') -PathType Leaf
+    Start-Sleep -Milliseconds 1100  # quarantine folders are per second; 'ref' is a file in the last one
+    & $edge ([ordered]@{ 'SKILL.md' = "one`n"; 'ref' = "file`n" })
+    $dry = Get-TestCheck @(Get-AiHealth) 'ai-collision'
+    $l3 = (Get-TestCheck @(Get-AiHealth -Fix) 'ai-files').Level; $l4 = (Get-TestCheck @(Get-AiHealth) 'ai-files').Level
+    Assert-That 'ai: file to folder and back converges in one -Fix' ("$l1 $l2 $l3 $l4" -eq 'FIXED PASS FIXED PASS' -and $asFolder -and (Test-Path -LiteralPath (Join-Path $one 'ref') -PathType Leaf) -and $dry.Level -eq 'PASS') "$l1 $l2 $l3 $l4 dry=$($dry.Items -join ' | ')"
+
+    # A killed first deploy: replay the state as it was at the first copy, with half the files there.
+    Remove-Item -LiteralPath $aiHome, $aiState -Recurse -Force
+    & (Get-Module Ai) { function script:Copy-AiFile { throw [IO.File]::ReadAllText((Get-AiStatePath)) } }
+    $h = @(Get-AiHealth -Fix)
+    Import-Module (Join-Path $mods 'ai\Ai.psm1') -Force
+    $atFirstCopy = ((Get-TestCheck $h 'ai-files').Items -join '') -replace '(?s)^[^{]*(\{.*\})\)$', '$1'
+    New-Item -ItemType Directory -Force -Path $one | Out-Null
+    [IO.File]::WriteAllText((Join-Path $one 'SKILL.md'), "one`n", $utf8)
+    [IO.File]::WriteAllText($aiState, $atFirstCopy, $utf8)
+    & $edge ([ordered]@{ 'SKILL.md' = "two`n"; 'ref' = "file`n" })
+    $h = @(Get-AiHealth -Fix)
+    Assert-That 'ai: a killed first deploy is resumed, not a collision' ((Get-TestCheck $h 'ai-files').Level -eq 'FIXED' -and (Get-TestCheck $h 'ai-collision').Level -eq 'PASS' -and [IO.File]::ReadAllText((Join-Path $one 'SKILL.md')) -eq "two`n" -and (Test-Path (Join-Path $one 'ref'))) "state=$atFirstCopy | $((Get-TestCheck $h 'ai-collision').Items -join ' | ')"
+
+    # A state that cannot be read stops the run; a corrupt one is kept aside and rebuilt.
+    $lock = [IO.File]::Open($aiState, [IO.FileMode]::Open, [IO.FileAccess]::ReadWrite, [IO.FileShare]::None)
+    $threw = $false
+    try { $null = Get-AiHealth -Fix } catch { $threw = $true } finally { $lock.Dispose() }
+    Assert-That 'ai: an unreadable state stops the run and is not overwritten' ($threw -and (& $ownedNow).Count -eq 2) "threw=$threw"
+    $bad = @(foreach ($text in '{}', '{ truncated', '') {
+            [IO.File]::WriteAllText($aiState, $text, $utf8)
+            $refused = $false
+            try { $null = Uninstall-AiFiles } catch { $refused = $true }
+            $h = @(Get-AiHealth -Fix)
+            if (-not $refused -or (& $ownedNow).Count -ne 2 -or (Get-TestCheck $h 'ai-collision').Level -ne 'WARN') { "'$text' refused=$refused owned=$((& $ownedNow).Count)" }
+            Start-Sleep -Milliseconds 1100
+        })
+    Assert-That 'ai: a corrupt state is kept aside and rebuilt, uninstall refuses it' ($bad.Count -eq 0 -and @(Get-ChildItem -LiteralPath (Split-Path -Parent $aiState) -Filter 'state.json.corrupt-*').Count -eq 3) ($bad -join '; ')
+    $aiHome, $aiBundle, $aiState, $env:NIX_DOTFILES_WINDOWS_STATE = $savedAi
+    $env:NIX_DOTFILES_WINDOWS_AI_HOME = $aiHome; $env:NIX_DOTFILES_WINDOWS_AI_BUNDLE = $aiBundle
+
     # Runner integration with -AiBundle, then uninstall.
     New-TestBundle $v1Files $v1Targets
     $shellExe = (Get-Process -Id $PID).Path
@@ -471,15 +537,19 @@ public static class FakeClaude {
     $v1Same = [ordered]@{}; foreach ($k in $v1Files.Keys) { $v1Same[$k] = $v1Files[$k] }
     $v1Same['.claude/CLAUDE.md'] = $nonAscii.Replace('last line', 'next line')
     New-TestBundle $v1Same $v1Targets
-    New-Item -ItemType Directory -Force -Path (Join-Path $testInstall 'ai-bundle.new'), (Join-Path $testInstall 'modules.old') | Out-Null
-    Set-Content (Join-Path $testInstall 'ai-bundle.new\junk.txt') 'interrupted' -Encoding ASCII
+    # Leftover staging folder of an interrupted install, next to the install root.
+    New-Item -ItemType Directory -Force -Path "$testInstall.new\ai-bundle" | Out-Null
+    Set-Content "$testInstall.new\ai-bundle\junk.txt" 'interrupted' -Encoding ASCII
     $out = & $runInstall @('-AiBundle', $aiBundle)
     $instClaude = Get-Item -LiteralPath (Join-Path $testInstall 'ai-bundle\home\.claude\CLAUDE.md')
-    $leftovers = @(Get-ChildItem -LiteralPath $testInstall -Directory | Where-Object { $_.Name -like '*.new' -or $_.Name -like '*.old' } | ForEach-Object Name)
+    $leftovers = @(Get-ChildItem -LiteralPath (Split-Path -Parent $testInstall) -Directory | Where-Object { $_.Name -like '*.new' -or $_.Name -like '*.old' } | ForEach-Object Name)
     Assert-That 'install: a changed file of the same size and mtime (1970) is replaced' ([IO.File]::ReadAllText($instClaude.FullName) -ceq $v1Same['.claude/CLAUDE.md'] -and $instClaude.LastWriteTimeUtc -eq $storeTime -and $instClaude.Length -eq $utf8.GetByteCount($nonAscii)) $out
     Assert-That 'install: leftovers of an interrupted swap are cleaned up' ($leftovers.Count -eq 0 -and -not (Test-Path (Join-Path $testInstall 'ai-bundle\junk.txt'))) ($leftovers -join ',')
     $out = & $runInstall @()
     Assert-That 'install: without -AiBundle the installed bundle stays, with a warning' ((Test-Path $instManifest) -and $out -match 'keeping the installed AI bundle') $out
+    Move-Item -LiteralPath $testInstall -Destination "$testInstall.old"
+    $out = & $runInstall @()
+    Assert-That 'install: a swap interrupted before the second rename keeps the bundle' ((Test-Path $instManifest) -and -not (Test-Path -LiteralPath "$testInstall.old")) $out
     $wrong = Join-Path $tmp 'wrongbundle'
     robocopy $aiBundle $wrong /E /A-:R /NFL /NDL /NJH /NJS /NP | Out-Null
     $global:LASTEXITCODE = 0
@@ -492,6 +562,9 @@ public static class FakeClaude {
     $levels = @($rep.results | Where-Object Feature -eq 'ai' | ForEach-Object { "$($_.Check)=$($_.Level)" }) -join ','
     Assert-That 'install: installed runner deploys from the installed bundle, revisions match' ((Test-Path $claudeMd) -and $levels -match 'ai-bundle=PASS' -and $levels -match 'ai-bundle-stale=PASS') $levels
     $env:NIX_DOTFILES_WINDOWS_AI_BUNDLE = $aiBundle
+    $lock = [IO.File]::Open($claudeMd, [IO.FileMode]::Open, [IO.FileAccess]::ReadWrite, [IO.FileShare]::None)
+    try { $out = & $runInstall @('-Uninstall') } finally { $lock.Dispose() }
+    Assert-That 'install: -Uninstall keeps the install while an AI file cannot be moved' ((Test-Path (Join-Path $testInstall 'modules\ai\Ai.psm1')) -and (Test-Path $claudeMd) -and $out -match 'run -Uninstall again') $out
     $out = & $runInstall @('-Uninstall')
     Assert-That 'install: -Uninstall quarantines AI files, removes the install root' (-not (Test-Path $testInstall) -and -not (Test-Path $claudeMd) -and @(Get-TestQuarantined '.claude\CLAUDE.md').Count -ge 2 -and (Test-Path (Join-Path $aiHome '.codex\config.toml'))) $out
     $env:NIX_DOTFILES_WINDOWS_INSTALL = $null
