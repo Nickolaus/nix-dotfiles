@@ -13,7 +13,10 @@ param([switch]$Apply, [switch]$NoRestart)
 $ErrorActionPreference = 'Stop'
 Import-Module (Join-Path $PSScriptRoot 'StartMenu.psm1') -Force
 
-$diff = @(Invoke-SmCategories -Apply:$Apply -NoRestart:$NoRestart)
+# Same protection as the health check: an app matched by two categories is left alone, or it would flip on every run.
+$overlaps = @(Get-SmRuleOverlaps)
+foreach ($o in $overlaps) { Write-Warning "Matched by more than one category, not applied: $($o.Name) ($($o.Categories -join ', '))" }
+$diff = @(Invoke-SmCategories -Apply:$Apply -NoRestart:$NoRestart -ExcludeNames @($overlaps | ForEach-Object Name))
 foreach ($u in @(Get-SmUnmatchedRules)) { Write-Warning "Rule matches no installed app: $u" }
 $diff | Format-Table Name, Current, Target, Category -AutoSize | Out-Host
 if ($Apply) { Write-Host "$($diff.Count) category value(s) written." }
