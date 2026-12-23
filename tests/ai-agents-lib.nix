@@ -143,4 +143,14 @@ in
       }
     ];
   };
+
+  # What the Windows side looks up on PATH: npx itself, not the `cmd` that starts it.
+  testWindowsLauncherProgram = {
+    expr = map aiAgentsLib.windowsLauncherProgram [
+      (aiAgentsLib.mkUvxCommand { package = "a"; version = "1"; }).launcher
+      (aiAgentsLib.mkNpxCommand { package = "b"; version = "1"; }).launcher
+      { kind = "exe"; executable = "tool"; }
+    ];
+    expected = [ "uvx" "npx" "tool" ];
+  };
 }

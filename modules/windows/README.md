@@ -121,6 +121,7 @@ when the set of warnings changed since the last run.
 | `packages` | FAIL | an app is managed by more than one package manager | -- |
 | `ai-bundle` | FAIL | AI bundle missing or invalid while files are owned or `requireBundle` is set (else SKIP) | -- |
 | `ai-bundle-stale` | WARN | the bundle was built from another revision than the installed modules | -- |
+| `ai-mcp-tools` | WARN | a program the deployed MCP servers start (`npx`, `uvx`) is not on PATH | -- |
 | `ai-files` | FAIL | an owned AI file is missing, differs, or is no longer in the bundle | copies from the bundle; replaced and pruned files go to quarantine |
 | `ai-claude-mcp` | FAIL | the MCP servers this module registered (its sidecar, not a live query) differ from the bundle (only with `claudeMcp`) | `claude mcp add-json` / `remove`, never while Claude Code runs |
 | `ai-collision` | WARN | a managed path or MCP name is held by something this module does not own (junction, own skill, extra file) | left alone; `collision: quarantine` moves unmanaged real files aside where the bundle has a file or folder of that name, never junctions or extra files |

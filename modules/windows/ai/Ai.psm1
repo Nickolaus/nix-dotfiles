@@ -234,7 +234,9 @@ function Read-AiManifest([string]$Bundle) {
             if ($null -eq (Get-AiAttributes (Join-Path (Join-Path $Bundle 'home') $r))) { throw "root $r is listed in manifest.json but missing from the bundle" }
         }
         $mcp = @(if ($tnames -contains 'mcpServers') { @($t.Value.mcpServers) })
-        $targets[$t.Name] = [pscustomobject]@{ Roots = $roots; McpServers = $mcp }
+        # Absent in bundles built before the ai-mcp-tools check.
+        $programs = @(if ($tnames -contains 'mcpPrograms') { @($t.Value.mcpPrograms) })
+        $targets[$t.Name] = [pscustomobject]@{ Roots = $roots; McpServers = $mcp; McpPrograms = $programs }
     }
     [pscustomobject]@{
         RepoRev = $(if ($names -contains 'repoRev') { "$($m.repoRev)" } else { '' })
@@ -764,6 +766,16 @@ function Get-AiClaudeMcpDesired($Manifest, [string]$Bundle, [bool]$Enabled, [str
     $d
 }
 
+function Get-AiMissingPrograms($Manifest, [bool]$ClaudeMcp, [string[]]$SkipTargets) {
+    # Programs the deployed MCP servers start that are not on PATH, one line per client.
+    foreach ($t in $Manifest.Targets.Keys) {
+        if ($SkipTargets -contains $t -or ($t -eq 'claude' -and -not $ClaudeMcp)) { continue }
+        foreach ($p in $Manifest.Targets[$t].McpPrograms) {
+            if (-not (Get-Command -Name $p -CommandType Application -ErrorAction SilentlyContinue)) { "$p (needed by the $t MCP servers)" }
+        }
+    }
+}
+
 function Get-AiInstalledRev {
     # The revision install.ps1 recorded for the deployed modules, or $null outside an install.
     $info = Join-Path (Get-WsInstallRoot) 'install.json'
@@ -819,6 +831,7 @@ function Get-AiHealth([switch]$Fix) {
     }
 
     $claudeMcp = [bool](Get-WsConfigValue $cfg 'claudeMcp' $false)
+    New-WsResult 'ai-mcp-tools' 'WARN' @(Get-AiMissingPrograms $manifest $claudeMcp $skip) 'Program not on PATH: these MCP servers cannot start (install Node.js for npx, uv for uvx)'
 
     $lock = if ($Fix) { Enter-AiLock } else { $null }
     try {
@@ -893,4 +906,4 @@ function Test-AiStillOwned {
     [bool](@((Read-AiState).Roots).Count -or (Read-AiClaudeMcpState).Count)
 }
 
-Export-ModuleMember -Function Get-AiHealth, Uninstall-AiFiles, Test-AiStillOwned, Invoke-AiSync, Sync-AiClaudeMcp, ConvertTo-AiNativeArg, Read-AiManifest, Read-AiState, Get-AiBundleDir, Get-AiHomeRoot, Get-AiTreeFiles, Test-AiClaudeCodeProcess, Resolve-AiClaudeInvocation
+Export-ModuleMember -Function Get-AiHealth, Get-AiMissingPrograms, Uninstall-AiFiles, Test-AiStillOwned, Invoke-AiSync, Sync-AiClaudeMcp, ConvertTo-AiNativeArg, Read-AiManifest, Read-AiState, Get-AiBundleDir, Get-AiHomeRoot, Get-AiTreeFiles, Test-AiClaudeCodeProcess, Resolve-AiClaudeInvocation

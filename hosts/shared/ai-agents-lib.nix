@@ -375,6 +375,11 @@ rec {
         inherit (launcher) args;
       };
 
+  # The program windowsStdioCommand needs on the Windows PATH, for the `ai-mcp-tools` health
+  # check (modules/windows/ai). Not its `command`: for npx that is always `cmd`.
+  windowsLauncherProgram = launcher:
+    if launcher.kind == "exe" then launcher.executable else launcher.kind;
+
   # Per-client user-level skill directory. `codex`, `vibe`, `opencode` and `pi` all
   # implement the Agent Skills spec and read `~/.agents/skills/` directly, so they share
   # one rendered copy instead of a per-client duplicate:

@@ -511,6 +511,13 @@ public static class FakeClaude {
     & (Get-Module Ai) { $script:LockTimeoutSec = 120 }
     Assert-That 'ai: a second writer waits, then gives up without changes' ($dryLevel -eq 'FAIL' -and @($blocked -like '*another run is changing the AI files*').Count -eq 2 -and $untouched -and (Get-TestCheck @(Get-AiHealth -Fix) 'ai-files').Level -eq 'FIXED') "dry=$dryLevel blocked=$($blocked -join ' | ')"
 
+    # Programs the MCP servers need: reported per client, Claude Code only with claudeMcp.
+    $need = { param($Claude, $Skip) $m = [pscustomobject]@{ Targets = [ordered]@{
+                claude = [pscustomobject]@{ McpPrograms = @("no-such-a-$PID") }; codex = [pscustomobject]@{ McpPrograms = @("no-such-b-$PID", 'whoami') } } }
+        @(Get-AiMissingPrograms $m $Claude $Skip) -join ',' }
+    $n1 = & $need $false @(); $n2 = & $need $true @('codex')
+    Assert-That 'ai: missing MCP programs are reported for deployed clients only' ($n1 -eq "no-such-b-$PID (needed by the codex MCP servers)" -and $n2 -eq "no-such-a-$PID (needed by the claude MCP servers)") "$n1 / $n2"
+
     # A state that cannot be read stops the run; a corrupt one is kept aside and rebuilt.
     $lock = [IO.File]::Open($aiState, [IO.FileMode]::Open, [IO.FileAccess]::ReadWrite, [IO.FileShare]::None)
     $threw = $false

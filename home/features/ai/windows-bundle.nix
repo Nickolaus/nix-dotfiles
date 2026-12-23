@@ -13,7 +13,7 @@
 #                          .codex/AGENTS.md, .codex/managed_config.toml, .agents/skills/<name>/
 #   claude/mcp/<name>.json one Claude Code MCP server definition each, for `claude mcp add-json`
 #   manifest.json          schema version, revisions, and per target the owned roots under
-#                          home/ and the MCP server names
+#                          home/, the MCP server names and the programs they need
 #
 # Per-client facts the layout rests on (DOC-9):
 # - Claude Code reads ~/.claude/CLAUDE.md and personal skills from ~/.claude/skills/<name>/,
@@ -146,6 +146,10 @@ let
     targets = lib.genAttrs targets (target: {
       roots = map (entry: entry.root) (rootsFor target);
       mcpServers = builtins.attrNames (serversFor target);
+      # Programs those servers need on the Windows PATH (health check `ai-mcp-tools`).
+      mcpPrograms = lib.unique (map (server: aiAgentsLib.windowsLauncherProgram server.launcher)
+        (builtins.filter (server: !(aiAgentsLib.isUrlTransport server))
+          (map (aiAgentsLib.effectiveServerFor target) (builtins.attrValues (serversFor target)))));
     });
   };
 
