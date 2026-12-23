@@ -37,6 +37,10 @@ Precedence against the repository's other documents:
 
 On conflict, `AGENTS.md` wins for process and this document wins for style.
 
+PowerShell and JSON of the Windows side (`install.ps1`, `modules/windows/`, `hosts/*/windows/`)
+follow the conventions in `modules/windows/README.md`; the commit and documentation rules here
+still apply to them.
+
 Out of scope and deliberately not ruled on: vendored upstream sources under `.agents/`, the
 contents of flake inputs, and generated files. Files inherited from the upstream fork are in
 scope but see §7 on grandfathering.

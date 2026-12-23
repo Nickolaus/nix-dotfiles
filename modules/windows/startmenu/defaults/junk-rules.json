@@ -1,0 +1,38 @@
+{
+  "_comment": "Generic junk-shortcut rules (case-insensitive regexes, paths relative to the Programs folder). Hosts add 'keep' and 'remove' lists; arrays from host config are appended to these. autoFix: classes the unattended -Fix quarantines (remove, path, web, name, target); other hits are reported for a reviewed Invoke-StartMenuJunk.ps1 -Apply.",
+  "autoFix": [
+    "remove",
+    "target"
+  ],
+  "excludeFolders": [
+    "Accessibility",
+    "Accessories",
+    "Administrative Tools",
+    "Startup",
+    "System Tools",
+    "Windows PowerShell",
+    "Scoop Apps"
+  ],
+  "keep": [],
+  "remove": [],
+  "pathPatterns": [
+    "\\\\SDK\\\\"
+  ],
+  "namePatterns": [
+    "\\b(uninstall|deinstall\\w*|entfernen)\\b",
+    "^(read ?me|help|hilfe|handbuch|documentation|dokumentation|release notes|news|faq)\\b",
+    "\\b(help guide|website|homepage|im internet|online scores|frequently asked questions)\\b",
+    "(localization|skin format) reference$",
+    "seriennummer eingeben$",
+    "reset (settings|preferences)",
+    "^telemetrieprotokoll",
+    "^www\\.",
+    "\\btutorial\\b"
+  ],
+  "targetPatterns": [
+    "\\\\unins\\d*\\.exe$",
+    "\\\\uninst(all)?\\.exe$",
+    "\\.(chm|pdf|txt|html?|url)$"
+  ],
+  "webLinksAreJunk": true
+}

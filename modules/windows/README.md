@@ -1,0 +1,166 @@
+# Windows modules
+
+The Windows side of a host: Start menu, declared settings, and package ownership, kept in shape by a
+deterministic health check. Nix does not run on Windows, so these modules are PowerShell and JSON.
+The split mirrors the Nix side: **modules define the mechanism, hosts set the values.**
+
+```
+install.ps1                         # entry point: install / update / uninstall (repo root)
+scripts/windows-apply.sh            # the same from inside WSL, using the working tree; --check runs read-only
+modules/windows/
+├── README.md
+├── WindowsSetup.psm1               # shared: paths, config overlay, results, notifications
+├── Test-WindowsHealth.ps1          # the health check (feature registry), run by the scheduled task
+├── startmenu/                      # Start menu categories, junk shortcuts, pins
+│   ├── StartMenu.psm1
+│   ├── Invoke-StartCategories.ps1  # apply category rules (dry run unless -Apply)
+│   ├── Invoke-StartMenuJunk.ps1    # quarantine junk shortcuts (dry run unless -Apply)
+│   └── defaults/                   # generic rules every host gets
+├── settings/                       # declared registry / app settings
+│   └── Settings.psm1
+├── packages/                       # one app = one Windows package manager (winget, scoop)
+│   ├── Packages.psm1
+│   └── defaults/
+└── tests/
+    └── Invoke-WindowsTests.ps1     # regression tests (temp copies only), run on 5.1 and 7
+hosts/<host>/windows/               # host values, same <feature>/<file>.json layout
+```
+
+## Apply
+
+| From | Command |
+|---|---|
+| Any Windows machine (no checkout) | `irm https://raw.githubusercontent.com/Nickolaus/nix-dotfiles/main/install.ps1 \| iex` |
+| WSL on that machine (working tree) | `./scripts/windows-apply.sh` |
+| WSL, check only (no install, no system changes; writes `reports\check.json`) | `./scripts/windows-apply.sh --check` |
+| A Windows checkout | `.\install.ps1` |
+
+`install.ps1` mirrors the modules and the host config to `%LOCALAPPDATA%\nix-dotfiles\windows`,
+registers the scheduled task `nix-dotfiles-windows-health`, and applies the declared state once
+(`Test-WindowsHealth.ps1 -Fix`). It needs no administrator rights and is idempotent: re-run it to
+update.
+
+| Parameter (`windows-apply.sh`) | Effect |
+|---|---|
+| `-HostName` (`--host`) | host config `hosts/<name>/windows`; default: computer name, lowercased |
+| `-Ref` | branch, tag or commit to download (one-liner only); default `main` |
+| `-Source` | repository root to install from; default: the checkout `install.ps1` is in, else GitHub |
+| `-Rev` | revision label for `install.json` (set by `windows-apply.sh`) |
+| `-NoTask` (`--no-task`), `-NoApply` (`--no-apply`) | skip the scheduled task / the first `-Fix` run |
+| `-AllowDefaults` (`--allow-defaults`) | converge a host without config (module defaults only) |
+| `-Uninstall` (`--uninstall`) | remove task and installed files; state is kept |
+
+A machine without `hosts/<name>/windows` is installed but never changed: no task, no `-Fix`, unless
+`-AllowDefaults`. Pass parameters to the one-liner with
+`& ([scriptblock]::Create((irm <url>))) -NoTask`. The one-liner runs whatever `-Ref` points at
+without an integrity check, as every `irm | iex` does; pin `-Ref` to a commit if that matters.
+
+| Location | Content |
+|---|---|
+| `%LOCALAPPDATA%\nix-dotfiles\windows\` | Deployed code, host config, `install.json`. Replaced on every install: never edit here. |
+| `%LOCALAPPDATA%\nix-dotfiles\windows-state\` | Mutable state: `reports\latest.json`, `reports\history.log`, `quarantine\<date>\`, `snapshots\`. Override with `NIX_DOTFILES_WINDOWS_STATE`. |
+
+## Configuration overlay
+
+Each feature reads `<feature>/<file>.json` from the module `defaults/` and from the host and merges
+them recursively (`Merge-WsObject`):
+
+- arrays (on both sides) are appended; strings and numbers are deduplicated, objects are kept as they are
+- objects merge key by key; keys are case-insensitive
+- scalars and type mismatches: the host value wins
+- `"_replace": ["key", ...]` in a host object replaces those keys instead of merging, which is how a
+  host removes defaults
+- keys starting with `_` are comments
+
+Defaults hold only what every machine needs; opinionated values (which package managers must exist,
+which apps go where) belong to the host.
+
+| File | Keys |
+|---|---|
+| `startmenu/category-rules.json` | category name -> app display names (wildcards). Names follow the Windows UI language. Categories: Productivity, Developer Tools, Utilities & Tools, Games, Entertainment, Music & Audio, Social, Creativity, Information & Reading, Accessibility, Other. |
+| `startmenu/junk-rules.json` | `excludeFolders` (top folders never touched), `keep` / `remove` (paths relative to the Programs folder), `pathPatterns`, `namePatterns`, `targetPatterns` (case-insensitive regexes), `webLinksAreJunk`, `autoFix` (classes the scheduled `-Fix` quarantines: `remove`, `path`, `web`, `name`, `target`) |
+| `startmenu/desired-pins.json` | `pins`: entries as `Export-StartLayout` reports them |
+| `startmenu/health.json` | `minCategorySize`, `allowOther` (apps that may stay in Other), `allowDuplicates` |
+| `settings/desired-settings.json` | `settings`: `{ type: "registry", key: "HKCU:\\...", name, value, kind? (default DWord), description }` (repaired by `-Fix`) or `{ type: "json", file, path: "dot.path", value, description }` (files owned by running apps: reported only) |
+| `packages/packages.json` | `expectedManagers` (`winget`, `scoop`; must be readable), `aliases` (normalized key -> key), `allowMultiple` (keys allowed under two managers) |
+
+## Health check
+
+`Test-WindowsHealth.ps1` exits 1 on any FAIL. A feature that throws becomes the FAIL check `error`;
+the report is written in every case (atomically; a corrupt previous report is ignored). `-Only
+<feature>` runs a subset, `-HostName` picks the host config when run from a checkout, `-ReportName`
+writes `reports\<name>.json` instead of `latest.json` (only `latest` appends to `history.log`).
+The scheduled task runs it at logon and weekly (Sunday 12:00; a missed run starts at the next
+opportunity) with `-Fix -Notify -Quiet`, at normal rights. It notifies on a FAIL, on a repair, or
+when the set of warnings changed since the last run.
+
+| Check | Level | Meaning | `-Fix` |
+|---|---|---|---|
+| `host-config` | WARN | no host config: only module defaults apply (also catches a mistyped `--host`) | -- |
+| `rule-overlap` | FAIL | an app matches rules of two categories; it is left alone instead of flip-flopping | -- |
+| `categories` | FAIL | an app's category differs from the rules | applied |
+| `stale-rules` | WARN | a rule matches no installed app | -- |
+| `junk` | FAIL | junk shortcut present | quarantines the `autoFix` classes; the rest needs a reviewed `Invoke-StartMenuJunk.ps1 -Apply` |
+| `junk-admin` | WARN | all-users junk; needs an elevated `Invoke-StartMenuJunk.ps1 -Apply` | -- |
+| `junk-pinned` | WARN | junk shortcut is pinned; never moved, because that would break the pin | -- |
+| `broken` | FAIL | shortcut target missing | -- |
+| `pinned-links` | FAIL | a pinned `.lnk` no longer exists | -- |
+| `pins` | FAIL | pinned set differs from `desired-pins.json` (Start drops pins silently) | -- |
+| `uncategorized` | WARN | visible app in Other without a rule (usually a new install) | -- |
+| `thin` | WARN | category below `minCategorySize`; Windows hides it | -- |
+| `duplicates` | WARN | same display name for different apps | -- |
+| `settings` | FAIL | setting differs from `desired-settings.json` (type-strict) | registry entries |
+| `pkg-coverage` | FAIL | an expected package manager could not be read: the package check would be blind | -- |
+| `packages` | FAIL | an app is managed by more than one package manager | -- |
+| `error` | FAIL | a feature check crashed (message and location in the report) | -- |
+
+## Workflows
+
+- **New app shows up under `uncategorized`:** add its display name to
+  `hosts/<host>/windows/startmenu/category-rules.json`, then re-install.
+- **`junk` lists a shortcut:** review it; either `Invoke-StartMenuJunk.ps1 -Apply` (moves it to
+  quarantine, restorable) or add it to `keep`. Add recurring installer junk to `remove`, which the
+  scheduled run handles itself.
+- **All-users junk (`junk-admin`):** run `Invoke-StartMenuJunk.ps1 -Apply` elevated **from the
+  repository checkout**, never from the installed copy: any normal-rights process can rewrite files
+  under `%LOCALAPPDATA%`, so elevating them is a privilege escalation path.
+- **Pins changed on purpose:** `Test-WindowsHealth.ps1 -SnapshotPins` writes the current pins to the
+  state folder; copy that file to `hosts/<host>/windows/startmenu/desired-pins.json`, commit, re-install.
+- **A new Windows machine:** create `hosts/<computername>/windows/` with only what differs from the
+  defaults (at least `packages/packages.json` with `expectedManagers`), then run the one-liner.
+- **A new feature:** add `<feature>/<Feature>.psm1` with a `Get-<Feature>Health` function that returns
+  `New-WsResult` objects, optional `defaults/`, and one line in the feature registry at the top of
+  `Test-WindowsHealth.ps1`; document its checks here.
+
+## Conventions
+
+- Runs on Windows PowerShell 5.1 (the scheduled task) and PowerShell 7. Keep `.ps1`/`.psm1` files
+  ASCII: Windows PowerShell 5.1 reads files without a BOM in the ANSI code page
+  ([about_Character_Encoding](https://learn.microsoft.com/en-us/powershell/module/microsoft.powershell.core/about/about_character_encoding)).
+  JSON is UTF-8 and always read with `-Encoding UTF8`. The pre-commit hook enforces ASCII.
+- Before committing, run `tests\Invoke-WindowsTests.ps1` on both shells (`powershell.exe -File` and
+  `pwsh -File`); it works on temporary copies and a throwaway HKCU key, and exits with the number
+  of failed assertions.
+- Registry settings compare in the declared `kind` (value and value kind); DWORDs are unsigned.
+- Dry run by default; changes need `-Apply` or `-Fix`. Unattended runs fix only safe classes.
+- A check that cannot measure must fail (`pkg-coverage`, `error`), never pass silently.
+- Moving shortcuts goes to quarantine, never deletion.
+
+## Limits
+
+- Windows has no supported API to pin, unpin, or create pin folders: pins are arranged by hand and
+  only checked. The only supported route, the `ConfigureStartPins` policy, applies once and does not
+  support folders ([Customize the Start layout](https://learn.microsoft.com/en-us/windows/configuration/start/layout)).
+- Start menu categories use an undocumented registry interface
+  (`HKCU\...\Start\TileProperties\<id>\Category`). The ID mapping comes from
+  [windows-start-menu-category-editor](https://github.com/bmcleod/windows-start-menu-category-editor),
+  checked against values Windows wrote itself; re-check after Windows feature updates.
+- Observed, not documented: a category with fewer than three apps is not shown (its apps appear
+  under Other); `conhost.exe --headless` runs the task without a console window; toasts are shown
+  under the AppUserModelID Windows registers for Windows PowerShell (Windows 11 26H2).
+- `-Ref` downloads use GitHub's source-archive endpoint, which accepts branches, tags and commits
+  ([Downloading source code archives](https://docs.github.com/en/repositories/working-with-files/using-files/downloading-source-code-archives)).
+  Windows git refuses a `\\wsl.localhost` checkout owned by another user
+  ([safe.directory](https://git-scm.com/docs/git-config#Documentation/git-config.txt-safedirectory)),
+  so `windows-apply.sh` passes the revision with `-Rev`.
+- Never move a pinned shortcut: pins reference the `.lnk` path.

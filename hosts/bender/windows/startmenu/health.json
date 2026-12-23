@@ -1,0 +1,11 @@
+{
+  "_comment": "bender additions to the Start menu health thresholds.",
+  "allowOther": [
+    "common",
+    "Office"
+  ],
+  "allowDuplicates": [
+    "G.E.C.K.",
+    "GIGABYTE Control Center"
+  ]
+}
