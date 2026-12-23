@@ -288,8 +288,7 @@ stands in for the scheduled task in `-Unattended`) and `NIX_DOTFILES_WINDOWS_UNA
 - Observed, not documented: the Windows environment of an interop call comes from the `wsl.exe`
   that started the session (or the VM). Started from PowerShell 7, it carries PowerShell 7's
   `PSModulePath`, and Windows PowerShell 5.1 then has no `Get-FileHash`, so `install.ps1` fails. The
-  switch-time run clears `PSModulePath` through `WSLENV`; for `./scripts/windows-apply.sh`, start the
-  WSL shell from Windows Terminal's distro profile rather than from inside `pwsh`.
+  switch-time run and `./scripts/windows-apply.sh` both clear `PSModulePath` through `WSLENV`.
 - AI paths follow the vendors' documentation: Claude Code reads `~/.claude` as
   `%USERPROFILE%\.claude` on Windows, user memory from `~/.claude/CLAUDE.md`, personal skills from
   `~/.claude/skills/<name>/SKILL.md`, and keeps user-scope MCP servers in `~/.claude.json`, managed

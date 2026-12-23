@@ -61,6 +61,14 @@ if ! command -v wslpath >/dev/null 2>&1 || ! command -v powershell.exe >/dev/nul
     exit 1
 fi
 
+# A WSL session started from PowerShell 7 hands PowerShell 7's PSModulePath to every interop call,
+# and Windows PowerShell 5.1 then has no Get-FileHash (observed). An empty PSModulePath shared
+# through WSLENV makes 5.1 use its own default path, as the switch-time run does
+# (home/features/windows/apply-on-switch.nix; WSLENV:
+# https://learn.microsoft.com/en-us/windows/wsl/filesystems#share-environment-variables-between-windows-and-wsl-with-wslenv).
+export PSModulePath=
+export WSLENV="PSModulePath${WSLENV:+:$WSLENV}"
+
 if [[ "$check" == true && ${#install_args[@]} -gt 0 ]]; then
     echo "error: --check cannot be combined with install options" >&2
     exit 2
