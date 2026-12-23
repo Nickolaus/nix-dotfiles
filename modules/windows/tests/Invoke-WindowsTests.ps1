@@ -132,6 +132,24 @@ try {
     Assert-That 'junk: failed move is reported, others continue' ($part -like 'A.url=failed: denied;B.url=quarantined;*') $part
     Import-Module (Join-Path $mods 'startmenu\StartMenu.psm1') -Force
 
+    # --- Export-StartLayout runs in a child process with a deadline (the command is a test double)
+    $sm = Get-Module StartMenu
+    & $sm { $script:StartLayoutCommand = 'Set-Content -LiteralPath $args[0] -Encoding UTF8 -Value ''{"pinnedList":[{"desktopAppLink":"%APPDATA%\\x.lnk"},{"packagedAppId":"A_b!App"}]}''' }
+    $pl = @(Get-SmPinnedList)
+    Assert-That 'start layout: pins are read through the child process' (($pl -join ',') -eq '%APPDATA%\x.lnk,A_b!App') ($pl -join ',')
+    & $sm { $script:StartLayoutCommand = 'throw "layout broken"' }
+    $msg = ''; try { $null = Get-SmPinnedList } catch { $msg = "$_" }
+    Assert-That 'start layout: a failing export names its error' ($msg -like '*Export-StartLayout failed*layout broken*' -and $msg -notlike '*CLIXML*') $msg
+    & $sm { $script:StartLayoutCommand = 'Start-Sleep -Seconds 60'; $script:StartLayoutTimeoutSec = 2 }
+    $sw = [Diagnostics.Stopwatch]::StartNew(); $msg = ''
+    try { $null = Get-SmPinnedList } catch { $msg = "$_" }
+    $sw.Stop()
+    Assert-That 'start layout: a hung export is killed after the timeout' ($msg -like '*timed out after 2 s*restart StartMenuExperienceHost*' -and $sw.Elapsed.TotalSeconds -lt 15) "$msg ($([int]$sw.Elapsed.TotalSeconds) s)"
+    $h = @(Get-StartMenuHealth)
+    $lv = @($h | Where-Object { $_.Check -in 'start-layout', 'junk', 'junk-pinned', 'pinned-links', 'pins' } | ForEach-Object { "$($_.Check)=$($_.Level)" }) -join ','
+    Assert-That 'start layout: a hung export is one FAIL, junk and pin checks are skipped' ($lv -eq 'start-layout=FAIL,junk=SKIP,junk-pinned=SKIP,pinned-links=SKIP,pins=SKIP' -and "$(@($h | Where-Object Check -eq 'start-layout')[0].Items)" -like '*timed out*') $lv
+    Import-Module (Join-Path $mods 'startmenu\StartMenu.psm1') -Force
+
     # --- Category rule overlap (uses a real visible app name)
     $app = @(Get-SmVisibleApps | Select-Object -First 1)
     if ($app.Count) {

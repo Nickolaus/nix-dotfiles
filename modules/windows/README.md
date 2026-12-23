@@ -107,6 +107,7 @@ when the set of warnings changed since the last run.
 | `rule-overlap` | FAIL | an app matches rules of two categories; it is left alone instead of flip-flopping | -- |
 | `categories` | FAIL | an app's category differs from the rules | applied |
 | `stale-rules` | WARN | a rule matches no installed app | -- |
+|
 | `junk` | FAIL | junk shortcut present | quarantines the `autoFix` classes; the rest needs a reviewed `Invoke-StartMenuJunk.ps1 -Apply` |
 | `junk-admin` | WARN | all-users junk; needs an elevated `Invoke-StartMenuJunk.ps1 -Apply` | -- |
 | `junk-pinned` | WARN | junk shortcut is pinned; never moved, because that would break the pin | -- |
@@ -240,6 +241,9 @@ scheduled-task changes).
   ([safe.directory](https://git-scm.com/docs/git-config#Documentation/git-config.txt-safedirectory)),
   so `windows-apply.sh` passes the revision with `-Rev`.
 - Never move a pinned shortcut: pins reference the `.lnk` path.
+- Observed, not documented: `Export-StartLayout` has no timeout and once hung every caller until
+  `StartMenuExperienceHost` was restarted, so it runs in a child process that is killed after 30 s
+  (`start-layout`).
 - AI paths follow the vendors' documentation: Claude Code reads `~/.claude` as
   `%USERPROFILE%\.claude` on Windows, user memory from `~/.claude/CLAUDE.md`, personal skills from
   `~/.claude/skills/<name>/SKILL.md`, and keeps user-scope MCP servers in `~/.claude.json`, managed
