@@ -34,7 +34,13 @@
     "Ubuntu",
     "CMake (Arch)",
     "Avahi * (Arch)",
-    "Install RELEASE (Ubuntu)"
+    "Install RELEASE (Ubuntu)",
+    "Visual Studio Installer",
+    "Developer * for VS",
+    "* Tools Command Prompt for VS",
+    "Application Verifier *",
+    "Windows App Cert Kit",
+    "Windows Software Development Kit"
   ],
   "Utilities & Tools": [
     "Argus",
