@@ -10,6 +10,7 @@
     ./terminals
     ./development
     ./ai
+    ./windows
     ./darwin
     ./linux
   ];

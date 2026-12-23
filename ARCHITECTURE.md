@@ -23,7 +23,7 @@ nix-dotfiles/
 │   ├── windows-apply.sh           # Apply the Windows side from WSL (runs install.ps1)
 │   └── hot-benchmark.sh           # AI model benchmarking
 │
-├── tests/                         # Unit tests for the pure helper libraries (nix-unit)
+├── tests/                         # Unit tests for the pure helper libraries (nix-unit), and the switch-time Windows step (windows-apply-step.nix)
 │   ├── ai-agents-lib.nix          # hosts/shared/ai-agents-lib.nix contracts
 │   └── headroom-lib.nix           # hosts/shared/headroom-lib.nix contracts
 │
@@ -49,13 +49,14 @@ nix-dotfiles/
 │       ├── nix-settings-nixos.nix # Nix store policy and GC for the NixOS hosts (nix.settings)
 │       ├── nix-caches.nix         # The binary cache list both platform files render
 │       ├── ai-agents-windows.nix  # aiAgents.windows.*: which AI clients a WSL host renders for native Windows
+│       ├── windows-setup.nix      # windowsSetup.*: whether a switch also updates the Windows side of a WSL host
 │       └── fonts.nix              # Font configuration
 │
 ├── home/                          # Home Manager configurations
 │   ├── default.nix                # Base user configuration (imports ./features)
 │   ├── zoidberg.nix               # macOS user config
 │   ├── farnsworth.nix             # Linux user config
-│   ├── lib/                       # Helpers shared by feature modules (run-on-change.nix: gate activation steps)
+│   ├── lib/                       # Helpers shared by feature modules (run-on-change.nix: gate activation steps; windows-apply-step.nix: shell of the switch-time Windows update)
 │   └── features/                  # Modular user feature configurations
 │       ├── default.nix            # Imports all feature modules
 │       ├── packages.nix           # Cross-platform packages
@@ -66,6 +67,7 @@ nix-dotfiles/
 │       ├── terminals/             # Terminal applications (tmux, wezterm, ghostty)
 │       ├── development/           # Development tools (go, php)
 │       ├── ai/                    # AI & ML tools (ollama); agent instructions, windows-bundle.nix (Windows AI bundle)
+│       ├── windows/               # apply-on-switch.nix: runs install.ps1 -Unattended on switch (windowsSetup.applyOnSwitch)
 │       ├── darwin/                # macOS-specific user configurations
 │       │   ├── default.nix        # Imports darwin features and packages
 │       │   ├── packages.nix       # macOS-specific packages
@@ -180,6 +182,7 @@ OS-specific packages and features clearly separated in `darwin/` and `linux/` di
 flake.nix → hosts/{zoidberg,farnsworth} → modules/{darwin,nixos}
 install.ps1 → hosts/<host>/windows (JSON) + modules/windows (PowerShell)   # Windows side, outside Nix
 flake.nix → windows-ai-bundle-<host> (Nix, in WSL) → install.ps1 -AiBundle → modules/windows/ai   # Windows AI files
+nixos-rebuild switch (bender) → Home Manager activation windowsApply → install.ps1 -Unattended (store copy + bundle) → scheduled health check -Fix   # windowsSetup.applyOnSwitch
 ```
 
 ### User Configuration
@@ -330,7 +333,7 @@ nix build .#darwinConfigurations.zoidberg.system --dry-run  # macOS
 sudo determinate-nixd status
 ```
 
-`nix flake check` also builds the nix-unit tests under `tests/` (`checks.<system>`).
+`nix flake check` also builds the nix-unit tests and the switch-time Windows step test under `tests/` (`checks.<system>`).
 
 ## Platform Support
 
@@ -354,9 +357,9 @@ sudo determinate-nixd status
 ### Windows
 - **Status:** ✅ Configured (`bender`)
 - **System:** PowerShell modules, not Nix: `modules/windows/` (mechanism) + `hosts/<host>/windows/` (values)
-- **Apply:** `install.ps1` (one-liner from GitHub, or from a checkout) or `scripts/windows-apply.sh` from WSL
+- **Apply:** `install.ps1` (one-liner from GitHub, or from a checkout) or `scripts/windows-apply.sh` from WSL; on a host with `windowsSetup.applyOnSwitch` (`hosts/shared/windows-setup.nix`, bender) every `nixos-rebuild switch` that changes the Windows inputs also updates an existing install (`home/features/windows/apply-on-switch.nix` → `install.ps1 -Unattended`). First install and first AI deployment stay `scripts/windows-apply.sh`
 - **Guard:** scheduled health check (`Test-WindowsHealth.ps1`); see `modules/windows/README.md`
-- **AI agents:** rendered by Nix in WSL (`nix build .#windows-ai-bundle-<host>`), installed by `scripts/windows-apply.sh`, deployed and checked by the `ai` feature
+- **AI agents:** rendered by Nix in WSL (`nix build .#windows-ai-bundle-<host>`), installed by `scripts/windows-apply.sh` (and by the switch once installed), deployed and checked by the `ai` feature
 
 ## Configuration Files
 

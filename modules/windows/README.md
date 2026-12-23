@@ -38,6 +38,7 @@ hosts/<host>/windows/               # host values, same <feature>/<file>.json la
 | WSL on that machine (working tree) | `./scripts/windows-apply.sh` |
 | WSL, check only (no install, no system changes; writes `reports\check.json`) | `./scripts/windows-apply.sh --check` |
 | A Windows checkout | `.\install.ps1` |
+| WSL, automatically (`windowsSetup.applyOnSwitch`, set on bender) | `sudo nixos-rebuild switch --flake .#<host>`, see [On switch](#on-switch) |
 
 `install.ps1` stages the modules and the host config next to `%LOCALAPPDATA%\nix-dotfiles\windows` and
 swaps the finished tree in (an interrupted install never leaves a half-updated one),
@@ -55,6 +56,7 @@ update.
 | `-NoTask` (`--no-task`), `-NoApply` (`--no-apply`) | skip the scheduled task / the first `-Fix` run |
 | `-AllowDefaults` (`--allow-defaults`) | converge a host without config (module defaults only) |
 | `-Uninstall` (`--uninstall`) | remove task and installed files; deployed AI files go to quarantine; state is kept |
+| `-Unattended` | what a switch runs (see [On switch](#on-switch)); not for interactive use |
 
 A machine without `hosts/<name>/windows` is installed but never changed: no task, no `-Fix`, unless
 `-AllowDefaults`. Pass parameters to the one-liner with
@@ -65,6 +67,36 @@ without an integrity check, as every `irm | iex` does; pin `-Ref` to a commit if
 |---|---|
 | `%LOCALAPPDATA%\nix-dotfiles\windows\` | Deployed code, host config, `install.json`, `ai-bundle\`. Replaced on every install: never edit here. |
 | `%LOCALAPPDATA%\nix-dotfiles\windows-state\` | Mutable state: `reports\latest.json`, `reports\history.log`, `quarantine\<date_time>\` (one folder per run), `snapshots\`, `ai\` (owned AI files). Override with `NIX_DOTFILES_WINDOWS_STATE`. |
+
+### On switch
+
+On a WSL host with `windowsSetup.applyOnSwitch` (`hosts/shared/windows-setup.nix`; bender sets it),
+Home Manager activation runs `install.ps1 -Unattended` (`home/features/windows/apply-on-switch.nix`)
+whenever a switch changes what Windows gets: `install.ps1`, `modules/windows` (its tests and this
+file included), `hosts/<host>/windows` or the AI bundle's files. A commit or a nixpkgs update that
+changes none of them does not run it, and neither does a boot or a restart of the Home Manager unit
+with an unchanged generation (the first boot after `nixos-rebuild boot` counts as a switch).
+A run that failed or was skipped is tried again when a new generation is activated; repeating the
+same switch does nothing, so run `./scripts/windows-apply.sh`. The switch knows only its own runs:
+after `windows-apply.sh` the next new generation runs again, but after an install started on Windows
+itself (the one-liner, a Windows checkout) it runs only when its inputs change.
+
+- **Only updates.** Nothing installed yet: it warns and changes nothing; the first install is
+  `./scripts/windows-apply.sh`. The AI files likewise: the bundle is passed on only when one is
+  installed already, so the first AI deployment is also `./scripts/windows-apply.sh` (once).
+- **What it deploys** is the generation's copy in the Nix store, which holds the git-tracked files
+  only. A dirty tree is deployed as it is, labelled `<rev>-dirty`; files git does not track are not
+  deployed. When `windowsSetup.checkout` is at the switched revision, activating a new generation
+  lists them in a warning (`untracked, not deployed`). An untracked file alone makes no new generation.
+- **Never in the way.** It implies `-NoApply`, waits up to 36 s for a running health check task and
+  10 s for the AI lock and then skips, ends itself after 120 s (Linux side: 150 s), and a problem does
+  not fail the switch: it is a `windows-apply:` warning and, when PowerShell starts, a toast.
+- **Your task choice stays.** A missing (`--no-task`) or disabled task is neither registered nor
+  started: the files are updated, but nothing applies them until `./scripts/windows-apply.sh`.
+- **Feedback.** It starts `nix-dotfiles-windows-health`, whose `-Fix` deploys the update and whose
+  `-Notify` toast reports repairs, failures and new warnings. The output of the switch-time run is in the journal:
+  `journalctl -b -t hm-activate-<user>` (on bender `hm-activate-C.Hessel`).
+- **Opt out** per host with `windowsSetup.applyOnSwitch = false;` in `hosts/<host>/default.nix`.
 
 ## Configuration overlay
 
@@ -107,7 +139,7 @@ when the set of warnings changed since the last run.
 | `rule-overlap` | FAIL | an app matches rules of two categories; it is left alone instead of flip-flopping | -- |
 | `categories` | FAIL | an app's category differs from the rules | applied |
 | `stale-rules` | WARN | a rule matches no installed app | -- |
-|
+| `start-layout` | FAIL | `Export-StartLayout` failed or did not answer within 30 s (restart `StartMenuExperienceHost`); `junk*`, `pinned-links` and `pins` are skipped then | -- |
 | `junk` | FAIL | junk shortcut present | quarantines the `autoFix` classes; the rest needs a reviewed `Invoke-StartMenuJunk.ps1 -Apply` |
 | `junk-admin` | WARN | all-users junk; needs an elevated `Invoke-StartMenuJunk.ps1 -Apply` | -- |
 | `junk-pinned` | WARN | junk shortcut is pinned; never moved, because that would break the pin | -- |
@@ -132,7 +164,8 @@ when the set of warnings changed since the last run.
 
 - **AI files changed in Nix** (skills, instructions, MCP servers): `./scripts/windows-apply.sh` builds
   `.#windows-ai-bundle-<host>` and installs it; `--check` compares the profile with a fresh build
-  without changing anything.
+  without changing anything. With `windowsSetup.applyOnSwitch` the switch does the same once the AI
+  bundle is installed ([On switch](#on-switch)).
 - **`ai-collision` lists a path:** something not deployed by this module holds it (an Orca skill
   junction, a hand-made skill). Rename one of them, or set `collision: quarantine` in
   `hosts/<host>/windows/ai/ai.json` to move a real file or folder aside (junctions are never touched).
@@ -207,7 +240,9 @@ entry, because `cmd.exe` would mangle the JSON argument. Environment overrides f
 `NIX_DOTFILES_WINDOWS_AI_HOME` (profile root), `NIX_DOTFILES_WINDOWS_AI_BUNDLE`,
 `NIX_DOTFILES_WINDOWS_AI_CLAUDE` (CLI path), `NIX_DOTFILES_WINDOWS_AI_CLAUDE_PROCESS` (process name
 that counts as a running Claude Code), `NIX_DOTFILES_WINDOWS_INSTALL` (install root; disables
-scheduled-task changes).
+scheduled-task changes), and only together with it `NIX_DOTFILES_WINDOWS_TASK_HOOK` (a script that
+stands in for the scheduled task in `-Unattended`) and `NIX_DOTFILES_WINDOWS_UNATTENDED_TIMEOUT`
+(its deadline in seconds).
 
 ## Conventions
 
@@ -244,6 +279,17 @@ scheduled-task changes).
 - Observed, not documented: `Export-StartLayout` has no timeout and once hung every caller until
   `StartMenuExperienceHost` was restarted, so it runs in a child process that is killed after 30 s
   (`start-layout`).
+- Observed, not documented: ending the Linux side of a WSL interop call (`timeout`, TERM or KILL)
+  ends the Windows `powershell.exe` too; `install.ps1 -Unattended` still has its own deadline, which
+  also ends the processes it started (`taskkill /T`). `powershell.exe` starts through interop
+  without `WSL_INTEROP` in its environment (`env -i`, as in the Home Manager system unit); from the
+  system unit itself that is first exercised by a real switch, so the step probes it before it runs.
+  `/bin/wslpath` is NixOS-WSL's link to `/init` (`wsl.extraBin` in NixOS-WSL `modules/wsl-distro.nix`).
+- Observed, not documented: the Windows environment of an interop call comes from the `wsl.exe`
+  that started the session (or the VM). Started from PowerShell 7, it carries PowerShell 7's
+  `PSModulePath`, and Windows PowerShell 5.1 then has no `Get-FileHash`, so `install.ps1` fails. The
+  switch-time run clears `PSModulePath` through `WSLENV`; for `./scripts/windows-apply.sh`, start the
+  WSL shell from Windows Terminal's distro profile rather than from inside `pwsh`.
 - AI paths follow the vendors' documentation: Claude Code reads `~/.claude` as
   `%USERPROFILE%\.claude` on Windows, user memory from `~/.claude/CLAUDE.md`, personal skills from
   `~/.claude/skills/<name>/SKILL.md`, and keeps user-scope MCP servers in `~/.claude.json`, managed

@@ -26,7 +26,7 @@ $tmp = Join-Path ([IO.Path]::GetTempPath()) ("nix-dotfiles-test-" + [guid]::NewG
 $regKey = "HKCU:\Software\nix-dotfiles-test-$PID"
 $savedHost = $env:NIX_DOTFILES_WINDOWS_HOST
 $savedState = $env:NIX_DOTFILES_WINDOWS_STATE
-$aiEnvNames = 'NIX_DOTFILES_WINDOWS_INSTALL', 'NIX_DOTFILES_WINDOWS_AI_HOME', 'NIX_DOTFILES_WINDOWS_AI_BUNDLE', 'NIX_DOTFILES_WINDOWS_AI_CLAUDE', 'NIX_DOTFILES_WINDOWS_AI_CLAUDE_PROCESS', 'FAKE_CLAUDE_DB'
+$aiEnvNames = 'NIX_DOTFILES_WINDOWS_INSTALL', 'NIX_DOTFILES_WINDOWS_TASK_HOOK', 'NIX_DOTFILES_WINDOWS_UNATTENDED_TIMEOUT', 'NIX_DOTFILES_WINDOWS_AI_HOME', 'NIX_DOTFILES_WINDOWS_AI_BUNDLE', 'NIX_DOTFILES_WINDOWS_AI_CLAUDE', 'NIX_DOTFILES_WINDOWS_AI_CLAUDE_PROCESS', 'FAKE_CLAUDE_DB'
 $savedAiEnv = @{}
 foreach ($n in $aiEnvNames) { $savedAiEnv[$n] = [Environment]::GetEnvironmentVariable($n) }
 try {
@@ -606,6 +606,85 @@ public static class FakeClaude {
     Assert-That 'install: -Uninstall keeps the install while an AI file cannot be moved' ((Test-Path (Join-Path $testInstall 'modules\ai\Ai.psm1')) -and (Test-Path $claudeMd) -and $out -match 'run -Uninstall again') $out
     $out = & $runInstall @('-Uninstall')
     Assert-That 'install: -Uninstall quarantines AI files, removes the install root' (-not (Test-Path $testInstall) -and -not (Test-Path $claudeMd) -and @(Get-TestQuarantined '.claude\CLAUDE.md').Count -ge 2 -and (Test-Path (Join-Path $aiHome '.codex\config.toml'))) $out
+
+    # install.ps1 -Unattended (what a switch runs): a script stands in for the scheduled task.
+    $taskDir = Join-Path $tmp 'task'
+    New-Item -ItemType Directory -Force -Path $taskDir | Out-Null
+    $taskLog = Join-Path $taskDir 'calls.log'
+    $taskState = Join-Path $taskDir 'state.txt'
+    Set-Content (Join-Path $taskDir 'hook.ps1') @'
+param([string]$Action)
+$dir = Split-Path -Parent $PSCommandPath
+Add-Content -LiteralPath (Join-Path $dir 'calls.log') -Value $Action
+if ($Action -eq 'state') {
+    $s = 'Ready'
+    if (Test-Path -LiteralPath (Join-Path $dir 'state.txt')) { $s = (Get-Content -LiteralPath (Join-Path $dir 'state.txt') -Raw).Trim() }
+    if ($s -eq 'hang') { Start-Sleep -Seconds 60 }
+    if ($s -eq 'none') { return }
+    if ($s -eq 'finishing') { Remove-Item -LiteralPath (Join-Path $dir 'state.txt'); $s = 'Running' }
+    $s
+}
+'@ -Encoding ASCII
+    $env:NIX_DOTFILES_WINDOWS_TASK_HOOK = Join-Path $taskDir 'hook.ps1'
+    $installJsonPath = Join-Path $testInstall 'install.json'
+    $runUnattended = { param([string[]]$Extra)
+        $ErrorActionPreference = 'Continue'
+        $o = & $shellExe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File $installPs1 -Source $tmp -HostName testhost -Rev def5678 -Unattended @Extra *>&1 | Out-String
+        [pscustomobject]@{ Code = $LASTEXITCODE; Out = $o } }
+    $taskCalls = { if (Test-Path -LiteralPath $taskLog) { (@(Get-Content -LiteralPath $taskLog) -join ',') } else { '' } }
+    $installHash = { if (Test-Path -LiteralPath $installJsonPath) { (Get-FileHash -LiteralPath $installJsonPath).Hash } else { 'none' } }
+
+    $u = & $runUnattended @('-AiBundle', $aiBundle)
+    Assert-That 'unattended: no install yet changes nothing, exits 0' ($u.Code -eq 0 -and $u.Out -match 'first install: run scripts/windows-apply.sh' -and -not (Test-Path -LiteralPath $testInstall) -and (& $taskCalls) -eq '') "$($u.Code) $($u.Out)"
+    $null = & $runInstall @()
+    $u = & $runUnattended @('-AiBundle', $aiBundle)
+    $inst = Get-Content $installJsonPath -Raw -Encoding UTF8 | ConvertFrom-Json
+    Assert-That 'unattended: AI not adopted yet, the bundle is ignored, modules are updated' ($u.Code -eq 0 -and $u.Out -match 'AI not adopted yet' -and -not (Test-Path (Join-Path $testInstall 'ai-bundle')) -and $inst.rev -eq 'def5678') "$($u.Code) $($u.Out)"
+    Assert-That 'unattended: success starts the task and prints one summary line' ((& $taskCalls) -eq 'state,start' -and @($u.Out -split "`r?`n" | Where-Object { $_ -like 'nix-dotfiles windows: updated to def5678 (host testhost, AI bundle not adopted yet); health check*started' }).Count -eq 1) "$(& $taskCalls) | $($u.Out)"
+    $null = & $runInstall @('-AiBundle', $aiBundle)
+    $v1Next = [ordered]@{}; foreach ($k in $v1Files.Keys) { $v1Next[$k] = $v1Files[$k] }
+    $v1Next['.claude/CLAUDE.md'] = "switched`n"
+    New-TestBundle $v1Next $v1Targets
+    Remove-Item -LiteralPath $taskLog
+    $u = & $runUnattended @('-AiBundle', $aiBundle)
+    Assert-That 'unattended: an adopted AI bundle is updated, then the task starts' ($u.Code -eq 0 -and [IO.File]::ReadAllText((Join-Path $testInstall 'ai-bundle\home\.claude\CLAUDE.md')) -eq "switched`n" -and (& $taskCalls) -eq 'state,start' -and $u.Out -match 'AI bundle rev abc1234') "$($u.Code) $($u.Out)"
+    Assert-That 'unattended: implies -NoApply' ($u.Out -notmatch 'Applying declared state') $u.Out
+
+    $before = & $installHash
+    Set-Content $taskState 'Running' -Encoding ASCII
+    Remove-Item -LiteralPath $taskLog
+    $env:NIX_DOTFILES_WINDOWS_UNATTENDED_TIMEOUT = '20'
+    $u = & $runUnattended @('-AiBundle', $aiBundle)
+    $env:NIX_DOTFILES_WINDOWS_UNATTENDED_TIMEOUT = $null
+    Assert-That 'unattended: a running health check skips with exit 2, nothing changed' ($u.Code -eq 2 -and $u.Out -match 'is running: nothing changed' -and (& $installHash) -eq $before -and (& $taskCalls) -like 'state,state*' -and (& $taskCalls) -notlike '*start*') "$($u.Code) $($u.Out)"
+    Set-Content $taskState 'finishing' -Encoding ASCII
+    Remove-Item -LiteralPath $taskLog
+    $u = & $runUnattended @('-AiBundle', $aiBundle)
+    Assert-That 'unattended: a health check that ends in time is waited for' ($u.Code -eq 0 -and (& $taskCalls) -eq 'state,state,start') "$($u.Code) $(& $taskCalls) $($u.Out)"
+    foreach ($off in 'none', 'Disabled') {
+        Set-Content $taskState $off -Encoding ASCII
+        Remove-Item -LiteralPath $taskLog
+        $u = & $runUnattended @('-AiBundle', $aiBundle)
+        Assert-That "unattended: a missing or disabled task is not started ($off)" ($u.Code -eq 0 -and (& $taskCalls) -eq 'state' -and $u.Out -match 'missing or disabled' -and $u.Out -match 'health check not started') "$($u.Code) $(& $taskCalls) $($u.Out)"
+    }
+    $before = & $installHash
+    Remove-Item -LiteralPath $taskState
+    $lockFile = Join-Path $env:NIX_DOTFILES_WINDOWS_STATE 'ai\lock'
+    $lock = [IO.File]::Open($lockFile, [IO.FileMode]::OpenOrCreate, [IO.FileAccess]::ReadWrite, [IO.FileShare]::None)
+    try { $u = & $runUnattended @('-AiBundle', $aiBundle) } finally { $lock.Dispose() }
+    Assert-That 'unattended: a held AI lock skips with exit 2, nothing changed' ($u.Code -eq 2 -and $u.Out -match 'another run is changing the AI files' -and (& $installHash) -eq $before -and -not (Test-Path -LiteralPath "$testInstall.new")) "$($u.Code) $($u.Out)"
+    Set-Content $taskState 'hang' -Encoding ASCII
+    $env:NIX_DOTFILES_WINDOWS_UNATTENDED_TIMEOUT = '3'
+    $sw = [Diagnostics.Stopwatch]::StartNew()
+    $u = & $runUnattended @('-AiBundle', $aiBundle)
+    $sw.Stop()
+    $env:NIX_DOTFILES_WINDOWS_UNATTENDED_TIMEOUT = $null
+    Remove-Item -LiteralPath $taskState
+    Assert-That 'unattended: a hang ends at the deadline, nothing changed' ($u.Code -ne 0 -and $sw.Elapsed.TotalSeconds -lt 30 -and (& $installHash) -eq $before) "$($u.Code) $([int]$sw.Elapsed.TotalSeconds) s $($u.Out)"
+    $env:NIX_DOTFILES_WINDOWS_TASK_HOOK = $null
+    $u = & $runUnattended @()
+    Assert-That 'unattended: without the hook a test install root starts no task' ($u.Code -eq 0 -and $u.Out -match 'health check not started') "$($u.Code) $($u.Out)"
+    $null = & $runInstall @('-Uninstall')
     $env:NIX_DOTFILES_WINDOWS_INSTALL = $null
 
     # --- Runner: crash isolation, corrupt previous report, host-config warning

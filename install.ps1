@@ -36,9 +36,20 @@
 .PARAMETER Uninstall
     Remove the scheduled task and the installed files; AI files deployed into the profile are moved to
     the quarantine folder (only those the state lists as owned). State is kept.
+.PARAMETER Unattended
+    What a `nixos-rebuild switch` runs (home/features/windows/apply-on-switch.nix), with -Source:
+    updates an existing install only, never prompts, and implies -NoApply. Exits 0 without changes
+    when nothing is installed yet (first install: scripts/windows-apply.sh). Takes -AiBundle only
+    when an AI bundle is installed already (first AI deployment: scripts/windows-apply.sh). Waits up
+    to 36 s for a running scheduled task and 10 s for the AI lock (windows-state\ai\lock), then exits
+    2 without changes. Ends itself after 120 s. Finally starts the scheduled task, whose -Fix deploys
+    the update and whose -Notify toast reports repairs and problems. A task that is missing (-NoTask)
+    or disabled stays that way: the files are updated, not applied. Prints one summary line.
 .NOTES
     NIX_DOTFILES_WINDOWS_INSTALL overrides the install root and disables every scheduled-task
-    operation (tests only).
+    operation (tests only). Only together with it (tests only): NIX_DOTFILES_WINDOWS_TASK_HOOK, a
+    script standing in for the scheduled task (argument 'state' prints its state, 'start' starts
+    it), and NIX_DOTFILES_WINDOWS_UNATTENDED_TIMEOUT, the -Unattended deadline in seconds.
 .EXAMPLE
     # One-liner on any Windows machine (Windows PowerShell or PowerShell 7):
     irm https://raw.githubusercontent.com/Nickolaus/nix-dotfiles/main/install.ps1 | iex
@@ -60,7 +71,8 @@ param(
     [switch]$NoApply,
     [switch]$AllowDefaults,
     [string]$AiBundle,
-    [switch]$Uninstall
+    [switch]$Uninstall,
+    [switch]$Unattended
 )
 # Keep this file ASCII: it also runs through `irm | iex` and on Windows PowerShell 5.1.
 # Everything runs in a child scope so `irm | iex` leaves no new variables or preferences in the caller's shell.
@@ -131,9 +143,99 @@ param(
         $j
     }
 
+    # The scheduled task, or in tests (only with a test install root) a script standing in for it.
+    $taskHook = if (-not $manageTask -and $env:NIX_DOTFILES_WINDOWS_TASK_HOOK) { $env:NIX_DOTFILES_WINDOWS_TASK_HOOK } else { $null }
+    function Get-HealthTaskState {
+        if ($taskHook) { return "$(& $taskHook 'state')" }
+        if (-not $manageTask) { return '' }
+        $t = Get-ScheduledTask -TaskName $taskName -ErrorAction SilentlyContinue
+        if ($t) { "$($t.State)" } else { '' }
+    }
+    function Start-HealthTask {
+        if ($taskHook) { & $taskHook 'start' | Out-Null; return $true }
+        if (-not $manageTask -or -not (Get-ScheduledTask -TaskName $taskName -ErrorAction SilentlyContinue)) { return $false }
+        Start-ScheduledTask -TaskName $taskName -ErrorAction Stop
+        $true
+    }
+
+    function Start-Watchdog([int]$Seconds) {
+        # Ends this process and everything it started (robocopy, a hung cmdlet's helpers) after
+        # $Seconds. A separate process, because nothing inside a hung pipeline gets to run; the start
+        # time guards against a reused PID. Killing the Linux side of the interop call ended this
+        # process too (observed), but not necessarily the processes it started.
+        $self = Get-Process -Id $PID
+        $code = "Start-Sleep -Seconds $Seconds; `$p = Get-Process -Id $PID -ErrorAction SilentlyContinue; " +
+            "if (`$p -and `$p.StartTime.Ticks -eq $($self.StartTime.Ticks)) { & taskkill.exe /T /F /PID $PID | Out-Null }"
+        $enc = [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($code))
+        Start-Process -FilePath $winPS -ArgumentList '-NoProfile', '-NonInteractive', '-WindowStyle', 'Hidden', '-EncodedCommand', $enc -WindowStyle Hidden -PassThru
+    }
+
+    function Write-Summary([string]$Text) { Write-Host "nix-dotfiles windows: $Text" }
+
     # An install interrupted between the two renames of the swap left only .old: put it back first, so the
     # installed AI bundle and the uninstall module are found.
     if ((Test-Path -LiteralPath $retired) -and -not (Test-Path -LiteralPath $installRoot)) { Move-Item -LiteralPath $retired -Destination $installRoot }
+
+    $watchdog = $null
+    $aiLock = $null
+    $aiNote = 'none'
+    $taskOff = $false
+    if ($Unattended) {
+        # Checked before anything changes; each skip names its reason. Exit 2 means "busy, nothing
+        # changed": the caller retries on the next switch.
+        if ($Uninstall) { throw '-Unattended cannot be combined with -Uninstall' }
+        if (-not $Source) { throw '-Unattended needs -Source' }
+        # The Linux side reports a run of this length as timed out (home/lib/windows-apply-step.nix, deadline).
+        $deadline = 120
+        if (-not $manageTask -and $env:NIX_DOTFILES_WINDOWS_UNATTENDED_TIMEOUT) { $deadline = [int]$env:NIX_DOTFILES_WINDOWS_UNATTENDED_TIMEOUT }
+        $watchdog = Start-Watchdog $deadline
+        $NoApply = $true
+        $skip = $null
+        try {
+            if (-not (Test-Path -LiteralPath (Join-Path $installRoot 'install.json'))) {
+                Write-Warning 'first install: run scripts/windows-apply.sh from WSL (a switch only updates an existing install)'
+                $skip = @(0, "skipped, nothing installed at $installRoot")
+            }
+            if (-not $skip) {
+                $taskState = Get-HealthTaskState
+                # Two switches in a row meet the health check the first one started: give it a moment.
+                $until = (Get-Date).AddSeconds($deadline * 0.3)
+                while ($taskState -in 'Running', 'Queued' -and (Get-Date) -lt $until) {
+                    Start-Sleep -Seconds 1
+                    $taskState = Get-HealthTaskState
+                }
+                # An update must not bring back a task the user left out (-NoTask) or disabled.
+                $taskOff = $taskState -in '', 'Disabled'
+                if ($taskState -eq 'Running' -or $taskState -eq 'Queued') {
+                    Write-Warning "scheduled task $taskName is $($taskState.ToLowerInvariant()): nothing changed"
+                    $skip = @(2, 'skipped, the health check is running')
+                }
+            }
+            if (-not $skip) {
+                if ($AiBundle -and -not (Test-Path -LiteralPath (Join-Path $installRoot 'ai-bundle\manifest.json'))) {
+                    Write-Warning 'AI not adopted yet: run scripts/windows-apply.sh once (-AiBundle ignored, the AI files stay as they are)'
+                    $AiBundle = $null
+                    $aiNote = 'not adopted yet'
+                }
+                # The lock of the AI deployer (modules\windows\ai\Ai.psm1, Enter-AiLock): while it is
+                # held a -Fix may be copying from the installed bundle, which the swap below replaces.
+                Import-Module (Join-Path $Source 'modules\windows\ai\Ai.psm1') -Force
+                try { $aiLock = Enter-AiLock -TimeoutSec 10 }
+                catch {
+                    Write-Warning "$($_.Exception.Message)"
+                    $skip = @(2, 'skipped, another run holds the AI lock')
+                }
+            }
+        } catch {
+            Stop-Process -Id $watchdog.Id -Force -ErrorAction SilentlyContinue
+            throw
+        }
+        if ($skip) {
+            Write-Summary $skip[1]
+            Stop-Process -Id $watchdog.Id -Force -ErrorAction SilentlyContinue
+            exit $skip[0]
+        }
+    }
 
     if ($Uninstall) {
         # The task first, or a run in between would deploy the AI files again.
@@ -203,6 +305,7 @@ param(
             if ("$($m.host)" -ne $HostName) { throw "AI bundle $AiBundle is for host '$($m.host)', not '$HostName'" }
             Write-Step "Installing AI bundle (rev $($m.repoRev)) to $aiTarget"
             Copy-Tree $AiBundle $aiStaged
+            $aiNote = "rev $($m.repoRev)"
         } elseif (Test-Path -LiteralPath (Join-Path $aiTarget 'manifest.json')) {
             # An unusable installed bundle must not block an update of the modules.
             $old = $null; $why = ''
@@ -213,6 +316,7 @@ param(
                 Write-Warning ("No -AiBundle: keeping the installed AI bundle (rev $($old.repoRev)). " +
                     'Only scripts/windows-apply.sh in WSL builds a new one.')
                 Copy-Tree $aiTarget $aiStaged
+                $aiNote = "kept (rev $($old.repoRev))"
             }
         }
         [ordered]@{ hostName = $HostName; source = $origin; rev = $rev; installedAt = (Get-Date -Format s) } |
@@ -228,6 +332,7 @@ param(
             throw
         }
         if (Test-Path -LiteralPath $retired) { Remove-Item -LiteralPath $retired -Recurse -Force -ErrorAction SilentlyContinue }
+        if ($aiLock) { $aiLock.Dispose(); $aiLock = $null }
 
         $converge = $declared -or $AllowDefaults
         if (-not $converge) {
@@ -241,7 +346,7 @@ param(
         }
 
         # 3. Scheduled task: Windows PowerShell 5.1 (always present), normal rights, headless, never prompts.
-        if ($converge -and -not $NoTask -and $manageTask) {
+        if ($converge -and -not $NoTask -and -not $taskOff -and $manageTask) {
             Write-Step "Registering scheduled task $taskName"
             $runner = Join-Path $installRoot 'modules\Test-WindowsHealth.ps1'
             $user = [Security.Principal.WindowsIdentity]::GetCurrent().Name
@@ -266,8 +371,21 @@ param(
             if ($LASTEXITCODE -ne 0) { Write-Warning 'Health check reported FAIL items (see above). Installation itself succeeded.' }
             $global:LASTEXITCODE = 0
         }
-        Write-Step "Done ($origin$(if ($rev) { " $rev" }))"
+        if ($Unattended) {
+            # The task's -Fix deploys what was just installed; its -Notify toast is the feedback.
+            # A task that cannot be started now still runs at the next logon; the install itself is done.
+            $started = $false
+            if ($taskOff) { Write-Warning "scheduled task $taskName is missing or disabled: files updated, not applied (scripts/windows-apply.sh applies them and registers the task)" }
+            try { $started = $converge -and -not $taskOff -and (Start-HealthTask) }
+            catch { Write-Warning "could not start $taskName ($($_.Exception.Message)); it runs at the next logon" }
+            Write-Summary ("updated to $(if ($rev) { $rev } else { 'unknown rev' }) (host $HostName, AI bundle $aiNote); " +
+                $(if ($started) { "health check $taskName started" } else { 'health check not started' }))
+        } else {
+            Write-Step "Done ($origin$(if ($rev) { " $rev" }))"
+        }
     } finally {
+        if ($aiLock) { $aiLock.Dispose() }
+        if ($watchdog) { Stop-Process -Id $watchdog.Id -Force -ErrorAction SilentlyContinue }
         if ($tmp -and (Test-Path -LiteralPath $tmp)) { Remove-Item -LiteralPath $tmp -Recurse -Force -ErrorAction SilentlyContinue }
     }
 }

@@ -40,16 +40,17 @@ function Get-AiBundleDir {
     Join-Path $env:LOCALAPPDATA 'nix-dotfiles\windows\ai-bundle'
 }
 
-function Enter-AiLock {
+function Enter-AiLock([int]$TimeoutSec = $script:LockTimeoutSec) {
     # One writer at a time: the scheduled task and a manual -Fix or uninstall would otherwise see
     # each other's half-written roots as collisions. An open file handle, so a killed run releases
-    # it. Returns the handle; the caller disposes it.
+    # it. Returns the handle; the caller disposes it. install.ps1 -Unattended takes it too while it
+    # swaps the installed tree (and with it the bundle a -Fix copies from).
     $path = Join-Path (Get-WsStateDir 'ai') 'lock'
-    $until = (Get-Date).AddSeconds($script:LockTimeoutSec)
+    $until = (Get-Date).AddSeconds($TimeoutSec)
     while ($true) {
         try { return [IO.File]::Open($path, [IO.FileMode]::OpenOrCreate, [IO.FileAccess]::ReadWrite, [IO.FileShare]::None) }
         catch [IO.IOException] {
-            if ((Get-Date) -ge $until) { throw "another run is changing the AI files (lock $path held for $($script:LockTimeoutSec) s); nothing was changed, try again later" }
+            if ((Get-Date) -ge $until) { throw "another run is changing the AI files (lock $path held for $TimeoutSec s); nothing was changed, try again later" }
             Start-Sleep -Milliseconds 250
         }
     }
@@ -906,4 +907,4 @@ function Test-AiStillOwned {
     [bool](@((Read-AiState).Roots).Count -or (Read-AiClaudeMcpState).Count)
 }
 
-Export-ModuleMember -Function Get-AiHealth, Get-AiMissingPrograms, Uninstall-AiFiles, Test-AiStillOwned, Invoke-AiSync, Sync-AiClaudeMcp, ConvertTo-AiNativeArg, Read-AiManifest, Read-AiState, Get-AiBundleDir, Get-AiHomeRoot, Get-AiTreeFiles, Test-AiClaudeCodeProcess, Resolve-AiClaudeInvocation
+Export-ModuleMember -Function Enter-AiLock, Get-AiHealth, Get-AiMissingPrograms, Uninstall-AiFiles, Test-AiStillOwned, Invoke-AiSync, Sync-AiClaudeMcp, ConvertTo-AiNativeArg, Read-AiManifest, Read-AiState, Get-AiBundleDir, Get-AiHomeRoot, Get-AiTreeFiles, Test-AiClaudeCodeProcess, Resolve-AiClaudeInvocation
