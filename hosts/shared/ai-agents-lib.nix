@@ -111,7 +111,7 @@ rec {
   mcpPackageVersions = {
     npm = {
       # renovate: datasource=npm depName=@upstash/context7-mcp
-      context7 = "4.9.15";
+      context7 = "4.9.19";
       # renovate: datasource=npm depName=chrome-devtools-mcp
       chromeDevtools = "1.17.0";
       # renovate: datasource=npm depName=puppeteer-mcp-server
