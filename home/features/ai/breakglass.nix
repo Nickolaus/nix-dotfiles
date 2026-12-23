@@ -32,8 +32,9 @@ let
       shopt -s nullglob dotglob
       # Not the system temp directory: Codex 0.177 refuses to create its helper
       # binaries (apply_patch, the Linux sandbox helper) under /tmp and warns
-      # on every start. The per-user runtime dir, or the cache dir on hosts
-      # without one, is private to this user and cleaned up at logout.
+      # on every start. Use the per-user runtime dir, or the cache dir on hosts
+      # without one (macOS). The EXIT trap removes the scratch directory; after
+      # a SIGKILL it stays behind, and only the runtime dir is cleared at logout.
       scratch_base="''${XDG_RUNTIME_DIR:-$HOME/.cache}"
       mkdir -p "$scratch_base"
       tmp="$(mktemp -d -p "$scratch_base")"
