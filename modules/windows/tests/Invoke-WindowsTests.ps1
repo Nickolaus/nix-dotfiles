@@ -81,6 +81,41 @@ try {
     $found = @(Get-SmShortcut -Roots ([ordered]@{ User = $scan }))
     Assert-That 'shortcuts: other files ignored' ($found.Count -eq 1 -and $found[0].Rel -eq 'Site.url') (@($found | ForEach-Object Rel) -join ',')
 
+    # --- Quarantine: Programs folder, pins and admin state replaced by test doubles inside the module
+    $sm = Get-Module StartMenu
+    & $sm { param($Root)
+        $script:testRoot = $Root; $script:testPins = @()
+        function script:Get-SmRoots { [ordered]@{ User = (Join-Path $script:testRoot 'user'); All = (Join-Path $script:testRoot 'all') } }
+        function script:Get-SmPinnedList { $script:testPins }
+        function script:Test-WsIsAdmin { $false }
+    } (Join-Path $tmp 'quarantine-test')
+    $userDir = Join-Path $tmp 'quarantine-test\user'
+    $allDir = Join-Path $tmp 'quarantine-test\all'
+    New-Item -ItemType Directory -Path $userDir, $allDir -Force | Out-Null
+    $link = { param($Path, $Id) Set-Content $Path "[InternetShortcut]`r`nURL=https://example.com/$Id" -Encoding ASCII }
+    & $link (Join-Path $userDir 'Pinned.url') 1
+    & $link (Join-Path $userDir 'Loose.url') 1
+    & $link (Join-Path $allDir 'Shared.url') 1
+    & $sm { param($Pin) $script:testPins = @($Pin) } (Join-Path $userDir 'Pinned.url')
+    $levels = { param($Rows) (@($Rows | Sort-Object Rel | ForEach-Object { "$($_.Rel)=$($_.Action)" }) -join ';') }
+    $dry = & $levels @(Invoke-SmJunk)
+    Assert-That 'junk: dry run classifies pinned and all-users' ($dry -eq 'Loose.url=found;Pinned.url=skipped (pinned);Shared.url=skipped (needs admin)') $dry
+    $done = & $levels @(Invoke-SmJunk -Apply)
+    Assert-That 'junk: -Apply moves only the loose shortcut' ($done -eq 'Loose.url=quarantined;Pinned.url=skipped (pinned);Shared.url=skipped (needs admin)' -and (Test-Path (Join-Path $userDir 'Pinned.url')) -and -not (Test-Path (Join-Path $userDir 'Loose.url'))) $done
+    Start-Sleep -Milliseconds 1100
+    & $link (Join-Path $userDir 'Loose.url') 2
+    $null = Invoke-SmJunk -Apply
+    $kept = @(Get-ChildItem (Join-Path $env:NIX_DOTFILES_WINDOWS_STATE 'quarantine') -Recurse -File)
+    Assert-That 'junk: second quarantine keeps the first copy' ($kept.Count -eq 2) $kept.Count
+    & $link (Join-Path $userDir 'A.url') 1
+    & $link (Join-Path $userDir 'B.url') 1
+    & $sm { function script:Move-Item { param($LiteralPath, $Destination)
+            if ($LiteralPath -like '*A.url') { throw 'denied' }
+            Microsoft.PowerShell.Management\Move-Item -LiteralPath $LiteralPath -Destination $Destination } }
+    $part = & $levels @(Invoke-SmJunk -Apply)
+    Assert-That 'junk: failed move is reported, others continue' ($part -like 'A.url=failed: denied;B.url=quarantined;*') $part
+    Import-Module (Join-Path $mods 'startmenu\StartMenu.psm1') -Force
+
     # --- Category rule overlap (uses a real visible app name)
     $app = @(Get-SmVisibleApps | Select-Object -First 1)
     if ($app.Count) {

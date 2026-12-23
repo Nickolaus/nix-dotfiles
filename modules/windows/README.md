@@ -59,7 +59,7 @@ without an integrity check, as every `irm | iex` does; pin `-Ref` to a commit if
 | Location | Content |
 |---|---|
 | `%LOCALAPPDATA%\nix-dotfiles\windows\` | Deployed code, host config, `install.json`. Replaced on every install: never edit here. |
-| `%LOCALAPPDATA%\nix-dotfiles\windows-state\` | Mutable state: `reports\latest.json`, `reports\history.log`, `quarantine\<date>\`, `snapshots\`. Override with `NIX_DOTFILES_WINDOWS_STATE`. |
+| `%LOCALAPPDATA%\nix-dotfiles\windows-state\` | Mutable state: `reports\latest.json`, `reports\history.log`, `quarantine\<date_time>\` (one folder per run), `snapshots\`. Override with `NIX_DOTFILES_WINDOWS_STATE`. |
 
 ## Configuration overlay
 

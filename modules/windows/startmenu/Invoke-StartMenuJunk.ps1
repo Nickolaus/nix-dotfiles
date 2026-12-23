@@ -2,7 +2,7 @@
 .SYNOPSIS
     Finds junk Start menu shortcuts (startmenu\junk-rules.json) and, with -Apply, quarantines them.
 .DESCRIPTION
-    Quarantine keeps the files under %LOCALAPPDATA%\nix-dotfiles\windows-state\quarantine\<date>\, so
+    Quarantine keeps the files under %LOCALAPPDATA%\nix-dotfiles\windows-state\quarantine\<date_time>\, so
     anything moved can be restored. All-users shortcuts need an elevated shell; without one they are
     reported as skipped. For those, run this script elevated from the repository checkout, never from
     the installed copy in %LOCALAPPDATA% (any normal-rights process can rewrite that one).

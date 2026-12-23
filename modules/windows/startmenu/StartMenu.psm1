@@ -168,28 +168,31 @@ function Invoke-SmJunk {
     if ($Apply -and $Roots) { throw '-Roots is for testing only and cannot be combined with -Apply.' }
     $rules = Get-WsConfig 'startmenu' 'junk-rules.json'
     $isAdmin = Test-WsIsAdmin
-    $stamp = Get-Date -Format 'yyyy-MM-dd'
+    # One folder per run, so a shortcut that comes back never replaces the copy quarantined earlier.
+    $stamp = Get-Date -Format 'yyyy-MM-dd_HHmmss'
     $shortcuts = if ($Roots) { Get-SmShortcut -Roots $Roots } else { Get-SmShortcut }
     # Pins reference the .lnk path: moving a pinned shortcut breaks the pin, so pinned junk is never moved.
+    # Pinned and needs-admin are classified in dry runs too, so a check and a -Fix run report the same levels.
     $pinned = @{}
-    if ($Apply) {
-        foreach ($p in @(Get-SmPinnedList)) { if ($p) { $pinned[[Environment]::ExpandEnvironmentVariables("$p").ToLowerInvariant()] = 1 } }
-    }
+    foreach ($p in @(Get-SmPinnedList)) { if ($p) { $pinned[[Environment]::ExpandEnvironmentVariables("$p").ToLowerInvariant()] = 1 } }
     foreach ($s in $shortcuts) {
         $hit = Get-SmJunkReason $s $rules
         if (-not $hit) { continue }
         $reason = $hit.Reason
         $action = 'found'
-        if ($Apply -and $Classes -and $Classes -notcontains $hit.Class) {
-            # not auto-fixable: reported for review
-        } elseif ($Apply -and $pinned.ContainsKey($s.Path.ToLowerInvariant())) {
+        if ($pinned.ContainsKey($s.Path.ToLowerInvariant())) {
             $action = 'skipped (pinned)'
+        } elseif ($s.Scope -eq 'All' -and -not $isAdmin) {
+            $action = 'skipped (needs admin)'
+        } elseif ($Apply -and $Classes -and $Classes -notcontains $hit.Class) {
+            # not auto-fixable: reported for review
         } elseif ($Apply) {
-            if ($s.Scope -eq 'All' -and -not $isAdmin) { $action = 'skipped (needs admin)' }
-            else {
+            # One shortcut that cannot be moved must not hide what happened to the others.
+            try {
                 $dst = Join-Path (Get-WsStateDir "quarantine\$stamp\$($s.Scope)") $s.Rel
                 New-Item -ItemType Directory -Force -Path (Split-Path -Parent $dst) | Out-Null
-                Move-Item -LiteralPath $s.Path -Destination $dst -Force
+                # No -Force: an existing quarantined file is never overwritten.
+                Move-Item -LiteralPath $s.Path -Destination $dst
                 $action = 'quarantined'
                 $dir = Split-Path -Parent $s.Path
                 # Remove emptied folders up to the Programs root; stop on any listing error (never prompt).
@@ -199,6 +202,9 @@ function Invoke-SmJunk {
                     Remove-Item -LiteralPath $dir -Force -ErrorAction Stop
                     $dir = Split-Path -Parent $dir
                 }
+            } catch {
+                # After the move only the folder cleanup can fail; an empty folder left behind is harmless.
+                if ($action -ne 'quarantined') { $action = "failed: $($_.Exception.Message)" }
             }
         }
         [pscustomobject]@{ Scope = $s.Scope; Rel = $s.Rel; Class = $hit.Class; Reason = $reason; Action = $action }
@@ -239,7 +245,8 @@ function Get-StartMenuHealth([switch]$Fix) {
     $autoFix = @(Get-WsConfigValue (Get-WsConfig 'startmenu' 'junk-rules.json') 'autoFix' @())
     $junk = @(Invoke-SmJunk -Apply:($Fix -and $autoFix.Count -gt 0) -Classes $autoFix)
     $moved = @($junk | Where-Object Action -eq 'quarantined' | ForEach-Object { "[$($_.Scope)] $($_.Rel)" })
-    New-WsResult 'junk' 'FAIL' @($junk | Where-Object Action -eq 'found' | ForEach-Object { "[$($_.Scope)] $($_.Rel) ($($_.Reason))" }) `
+    New-WsResult 'junk' 'FAIL' @($junk | Where-Object { $_.Action -eq 'found' -or $_.Action -like 'failed: *' } |
+            ForEach-Object { "[$($_.Scope)] $($_.Rel) ($($_.Reason))$(if ($_.Action -ne 'found') { " $($_.Action)" })" }) `
         'Junk shortcuts present: review, then Invoke-StartMenuJunk.ps1 -Apply (or add the app to keep)' -Fixed $moved.Count -FixedItems $moved
     New-WsResult 'junk-admin' 'WARN' @($junk | Where-Object Action -eq 'skipped (needs admin)' | ForEach-Object { "[$($_.Scope)] $($_.Rel)" }) `
         'All-users junk needs admin: run Invoke-StartMenuJunk.ps1 -Apply elevated, from the repository checkout'
