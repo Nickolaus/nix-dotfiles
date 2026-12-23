@@ -49,7 +49,12 @@ let
   '';
 in
 {
-  agentInstructions.text = codebaseMemoryInstructions;
+  # Nix hosts only: the MCP server and its scoping wrapper exist only on a Nix host.
+  agentInstructions.sections = [{
+    name = "codebase-memory";
+    text = codebaseMemoryInstructions;
+    platforms = [ "linux" "darwin" ];
+  }];
 
   home.packages = [
     codebaseMemoryMcpPackage

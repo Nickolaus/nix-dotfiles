@@ -84,7 +84,12 @@ in
   };
 
   config = mkIf (cfg.enable && ghidraSupported) {
-    agentInstructions.text = ghidraInstructions;
+    # Nix hosts only: the commands named here are Nix-installed helpers.
+    agentInstructions.sections = [{
+      name = "ghidra";
+      text = ghidraInstructions;
+      platforms = [ "linux" "darwin" ];
+    }];
 
     home.packages = [
       cfg.package

@@ -105,7 +105,12 @@ in
   };
 
   config = mkIf cfg.enable {
-    agentInstructions.text = chonkieInstructions;
+    # Nix hosts only: the commands named here are Nix-installed helpers.
+    agentInstructions.sections = [{
+      name = "chonkie";
+      text = chonkieInstructions;
+      platforms = [ "linux" "darwin" ];
+    }];
 
     # Runs only when the spec changed or the CLI is missing.
     home.activation.ensureChonkieInstalled = lib.hm.dag.entryAfter [ "writeBoundary" ] (runOnChange {

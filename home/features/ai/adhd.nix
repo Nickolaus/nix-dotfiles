@@ -14,12 +14,13 @@ let
   # Cursor, and Vibe; agents/openai.yaml policy for Codex), so making it the
   # default here means injecting the ruleset the same way caveman.nix does
   # rather than relying on skill auto-invocation.
-  iHaveAdhdSkillFile = iHaveAdhdSrc + "/skills/i-have-adhd/SKILL.md";
+  iHaveAdhdSkillRel = "skills/i-have-adhd/SKILL.md";
+  iHaveAdhdSkillFile = iHaveAdhdSrc + "/${iHaveAdhdSkillRel}";
   adhdDefaultInstructions = ''
 
     This skill activates by default at the start of every session -- no
     trigger phrase needed. What follows is the pinned i-have-adhd skill
-    definition itself, verbatim from ${iHaveAdhdSkillFile}, which governs
+    definition itself, verbatim from ${aiSources.provenance "i-have-adhd" iHaveAdhdSkillRel}, which governs
     output shape and when to drop it for the rest of the session.
 
     Precedence with caveman: i-have-adhd owns response structure: the
@@ -40,6 +41,9 @@ in
   };
 
   config = mkIf cfg.enable {
-    agentInstructions.text = lib.mkBefore adhdDefaultInstructions;
+    agentInstructions.sections = lib.mkBefore [{
+      name = "i-have-adhd";
+      text = adhdDefaultInstructions;
+    }];
   };
 }

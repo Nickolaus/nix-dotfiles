@@ -34,6 +34,59 @@ rec {
     pi = "pi";
   };
 
+  # Every platform a host-neutral item (an MCP server, a catalog skill, an agent instruction
+  # section) can be rendered for. `windows` is native Windows -- the bundle
+  # home/features/ai/windows-bundle.nix builds for the Windows side of a WSL host -- never WSL
+  # itself: a WSL host is `linux`. Items default to all of them; anything that needs a Nix store
+  # path, a POSIX launcher script or a Linux-only service narrows its own `platforms`.
+  platforms = [ "linux" "darwin" "windows" ];
+
+  # The platform the evaluating host renders its own files for (`windows` is never native here:
+  # Nix does not run on Windows, the Windows side is rendered into the bundle instead).
+  hostPlatformName = if pkgs.stdenv.hostPlatform.isDarwin then "darwin" else "linux";
+
+  # The clients the native Windows bundle renders for (home/features/ai/windows-bundle.nix).
+  # A subset of clientTargets; hosts/shared/ai-agents-windows.nix asserts that.
+  windowsClientTargets = [ "claude" "codex" ];
+
+  # Commands and paths that exist only where Nix renders the host itself. Text that reaches
+  # native Windows -- instruction sections and catalog skills whose `platforms` include
+  # "windows", and every file of the Windows bundle -- must not mention them, because the
+  # agent there would be told to run something that does not exist. Checked at eval
+  # (agent-instructions.nix, ai-agent-catalog.nix) and again over the built bundle
+  # (home/features/ai/windows-bundle.nix), both from this one list. `/nix/store/` also keeps store
+  # paths, which change on every rebuild and mean nothing on Windows, out of the bundle.
+  windowsDeniedReferences = [
+    "ai-receipt-log"
+    "ai-receipt-status"
+    "hit-gate"
+    "rtk gain"
+    "codex-ai-status"
+    "chonkie-status"
+    "crawl4ai-server"
+    "graphify-ensure"
+    "graphify-onboard"
+    "mcp-profile-"
+    "headroom_compress"
+    "codebase-memory-onboard"
+    "/nix/store/"
+    "/run/current-system/"
+  ];
+
+  # Names from windowsDeniedReferences that occur in `text`, for assertion messages.
+  windowsDeniedReferencesIn = text:
+    builtins.filter (ref: lib.hasInfix ref text) windowsDeniedReferences;
+
+  # Environment variables Codex must never pass to the commands it runs. Shared by the
+  # system-managed Linux/Darwin config (hosts/shared/codex.nix) and the native Windows
+  # managed_config.toml (home/features/ai/windows-bundle.nix), so the two cannot drift.
+  codexShellEnvExclude = [
+    "GH_TOKEN"
+    "GITHUB_TOKEN"
+    "GITHUB_PERSONAL_ACCESS_TOKEN"
+    "CODEX_GITHUB_TOKEN"
+  ];
+
   # Per-client user-level instruction files that link to the one shared
   # ~/.agents/AGENTS.md (home/features/ai/agent-instructions.nix), keyed by client.
   # Cursor is absent on purpose: its User Rules are GUI-only and never reach disk
@@ -247,6 +300,10 @@ rec {
           server.command;
     };
 
+  # Both package-manager launchers return the store-pinned `command`/`args` every Linux and
+  # Darwin renderer uses, plus `launcher`: the same recipe without the store path, which
+  # windowsStdioCommand below turns into a command native Windows can run from PATH. One
+  # call site, two renderings, so the pinned package version cannot differ between them.
   mkNpxCommand =
     { package
     , version
@@ -255,6 +312,10 @@ rec {
     {
       command = "${pkgs.nodejs}/bin/npx";
       args = [ "-y" "${package}@${version}" ] ++ args;
+      launcher = {
+        kind = "npx";
+        inherit package version args;
+      };
     };
 
   mkUvxPackageSpec =
@@ -277,12 +338,42 @@ rec {
     in
     {
       command = "${pkgs.uv}/bin/uvx";
-      args =
-        [ "--from" packageSpec ]
-        ++ concatMap (dependency: [ "--with" dependency ]) withPackages
-        ++ [ executable ]
-        ++ args;
+      args = uvxArgs { inherit packageSpec executable withPackages args; };
+      launcher = {
+        kind = "uvx";
+        inherit package version executable extras withPackages args;
+      };
     };
+
+  uvxArgs = { packageSpec, executable, withPackages, args }:
+    [ "--from" packageSpec ]
+    ++ concatMap (dependency: [ "--with" dependency ]) withPackages
+    ++ [ executable ]
+    ++ args;
+
+  # The native Windows command for a stdio server's `launcher` (see mkNpxCommand). npx is a
+  # `.cmd` shim on Windows, which a client spawning the command without a shell cannot
+  # execute, so it goes through `cmd /c`; uvx is a real `.exe` (scoop shim) and runs as is.
+  # Both resolve from the Windows user's PATH, never from the Nix store.
+  windowsStdioCommand = launcher:
+    if launcher.kind == "npx" then
+      {
+        command = "cmd";
+        args = [ "/c" "npx" "-y" "${launcher.package}@${launcher.version}" ] ++ launcher.args;
+      }
+    else if launcher.kind == "uvx" then
+      {
+        command = "uvx";
+        args = uvxArgs {
+          packageSpec = mkUvxPackageSpec { inherit (launcher) package version extras; };
+          inherit (launcher) executable withPackages args;
+        };
+      }
+    else
+      {
+        command = launcher.executable;
+        inherit (launcher) args;
+      };
 
   # Per-client user-level skill directory. `codex`, `vibe`, `opencode` and `pi` all
   # implement the Agent Skills spec and read `~/.agents/skills/` directly, so they share

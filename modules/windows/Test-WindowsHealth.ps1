@@ -3,8 +3,9 @@
     Fitness function for the Windows side: deterministic checks against the declared host config.
 .DESCRIPTION
     FAIL = drift from the declared state, WARN = needs a decision, FIXED = repaired by -Fix, SKIP =
-    nothing declared. Features: startmenu, settings, packages (see README.md for every check).
-    -Fix repairs only the safe classes (Start menu categories, autoFix junk classes, registry settings).
+    nothing declared. Features: startmenu, settings, packages, ai (see README.md for every check).
+    -Fix repairs only the safe classes (Start menu categories, autoFix junk classes, registry settings,
+    AI files owned by the bundle deployer; replaced and pruned files go to quarantine).
     A feature that throws becomes the FAIL check 'error'; the report is always written.
     Exit code: 0 = no FAIL, 1 = at least one FAIL. Report:
     %LOCALAPPDATA%\nix-dotfiles\windows-state\reports\latest.json (state root: NIX_DOTFILES_WINDOWS_STATE).
@@ -23,6 +24,9 @@
 .PARAMETER ReportName
     Report file name in the reports folder (default 'latest', which the scheduled task and its toast
     comparison use; scripts/windows-apply.sh --check writes 'check' and leaves history.log alone).
+.PARAMETER AiBundle
+    AI bundle to compare against instead of the installed one (scripts/windows-apply.sh --check passes
+    the freshly built bundle; sets NIX_DOTFILES_WINDOWS_AI_BUNDLE).
 .EXAMPLE
     .\Test-WindowsHealth.ps1                     # report only
     .\Test-WindowsHealth.ps1 -Fix -Notify -Quiet # what the scheduled task runs
@@ -34,24 +38,28 @@ param(
     [switch]$Notify,
     [switch]$Quiet,
     [switch]$SnapshotPins,
-    [ValidateSet('startmenu', 'settings', 'packages')]
-    [string[]]$Only = @('startmenu', 'settings', 'packages'),
+    [ValidateSet('startmenu', 'settings', 'packages', 'ai')]
+    [string[]]$Only = @('startmenu', 'settings', 'packages', 'ai'),
     [string]$HostName,
     [ValidatePattern('^[A-Za-z0-9-]+$')]
-    [string]$ReportName = 'latest'
+    [string]$ReportName = 'latest',
+    [string]$AiBundle
 )
 $ErrorActionPreference = 'Stop'
-# -HostName is passed to the modules through the environment; restore it on every exit path so an
-# in-process run (.\Test-WindowsHealth.ps1 -HostName x) does not change later runs in the same session.
+# -HostName and -AiBundle are passed to the modules through the environment; restore them on every
+# exit path so an in-process run (.\Test-WindowsHealth.ps1 -HostName x) does not change later runs.
 $savedHostEnv = $env:NIX_DOTFILES_WINDOWS_HOST
-$restoreHostEnv = { $env:NIX_DOTFILES_WINDOWS_HOST = $savedHostEnv }
+$savedAiBundleEnv = $env:NIX_DOTFILES_WINDOWS_AI_BUNDLE
+$restoreHostEnv = { $env:NIX_DOTFILES_WINDOWS_HOST = $savedHostEnv; $env:NIX_DOTFILES_WINDOWS_AI_BUNDLE = $savedAiBundleEnv }
 if ($HostName) { $env:NIX_DOTFILES_WINDOWS_HOST = $HostName }
+if ($AiBundle) { $env:NIX_DOTFILES_WINDOWS_AI_BUNDLE = $AiBundle }
 trap { & $restoreHostEnv; break }
 # Feature registry: name -> module file and health function. A new feature adds one line here.
 $features = [ordered]@{
     startmenu = @{ Module = 'startmenu\StartMenu.psm1'; Health = 'Get-StartMenuHealth'; Fixable = $true }
     settings  = @{ Module = 'settings\Settings.psm1'; Health = 'Get-SettingsHealth'; Fixable = $true }
     packages  = @{ Module = 'packages\Packages.psm1'; Health = 'Get-PackagesHealth'; Fixable = $false }
+    ai        = @{ Module = 'ai\Ai.psm1'; Health = 'Get-AiHealth'; Fixable = $true }
 }
 Import-Module (Join-Path $PSScriptRoot 'WindowsSetup.psm1') -Force
 

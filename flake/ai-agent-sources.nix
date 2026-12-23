@@ -20,4 +20,11 @@
     codebase-memory = flake.inputs.codebase-memory-mcp;
     serena = flake.inputs.serena;
   };
+
+  # How rendered text names a file it embeds from a pinned input: the input and its locked
+  # revision, never the store path. A store path changes with every rebuild of the source,
+  # says nothing a reader can look up, and must not reach the native Windows bundle
+  # (aiAgentsLib.windowsDeniedReferences).
+  provenance = inputName: relPath:
+    "${relPath} of the pinned `${inputName}` flake input (rev ${flake.inputs.${inputName}.shortRev or "unknown"})";
 }

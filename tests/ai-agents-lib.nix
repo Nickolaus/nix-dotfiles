@@ -101,17 +101,46 @@ in
 
   # A regression here breaks every uvx MCP server at runtime, not at eval:
   # --from spec first, each --with dependency next, executable, then args.
+  # `launcher` (the store-free recipe for native Windows) is covered by the next test.
   testUvxCommandArgumentOrder = {
-    expr = aiAgentsLib.mkUvxCommand {
+    expr = removeAttrs (aiAgentsLib.mkUvxCommand {
       package = "mcp-server-fetch";
       version = "1.0.0";
       executable = "mcp-server-fetch";
       withPackages = [ "dep-a" ];
       args = [ "--flag" ];
-    };
+    }) [ "launcher" ];
     expected = {
       command = "${pkgs.uv}/bin/uvx";
       args = [ "--from" "mcp-server-fetch==1.0.0" "--with" "dep-a" "mcp-server-fetch" "--flag" ];
     };
+  };
+
+  # The Windows rendering of the same call: same argument order, uvx from PATH instead of
+  # the store, and npx through `cmd /c` (a .cmd shim needs a shell to start).
+  testWindowsStdioCommandFromLauncher = {
+    expr = map aiAgentsLib.windowsStdioCommand [
+      (aiAgentsLib.mkUvxCommand {
+        package = "mcp-server-fetch";
+        version = "1.0.0";
+        withPackages = [ "dep-a" ];
+        args = [ "--flag" ];
+      }).launcher
+      (aiAgentsLib.mkNpxCommand {
+        package = "@x/y";
+        version = "1.0.0";
+        args = [ "--flag" ];
+      }).launcher
+    ];
+    expected = [
+      {
+        command = "uvx";
+        args = [ "--from" "mcp-server-fetch==1.0.0" "--with" "dep-a" "mcp-server-fetch" "--flag" ];
+      }
+      {
+        command = "cmd";
+        args = [ "/c" "npx" "-y" "@x/y@1.0.0" "--flag" ];
+      }
+    ];
   };
 }

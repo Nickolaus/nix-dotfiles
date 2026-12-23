@@ -216,7 +216,12 @@ in
   };
 
   config = mkIf cfg.enable {
-    agentInstructions.text = crawl4aiInstructions;
+    # Nix hosts only: the commands named here are Nix-installed helpers.
+    agentInstructions.sections = [{
+      name = "crawl4ai";
+      text = crawl4aiInstructions;
+      platforms = [ "linux" "darwin" ];
+    }];
 
     home.activation.ensureCrawl4AIInstalled = lib.hm.dag.entryAfter [ "writeBoundary" ] ''
       ${uv} tool install ${escapeShellArg packageSpec} >/dev/null 2>&1 \

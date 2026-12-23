@@ -16,13 +16,14 @@ let
   # The preamble overrides upstream's "if uncertain, stop and ask" rule, which
   # conflicts with the agent harnesses' act-when-you-have-enough-information
   # default.
-  karpathySkillFile = karpathySkillsSrc + "/skills/karpathy-guidelines/SKILL.md";
+  karpathySkillRel = "skills/karpathy-guidelines/SKILL.md";
+  karpathySkillFile = karpathySkillsSrc + "/${karpathySkillRel}";
   codingBehaviorInstructions = ''
 
     These coding-behaviour rules apply whenever you write, review, or refactor
     code -- no trigger phrase needed. What follows is the pinned
     karpathy-guidelines skill definition itself, verbatim from
-    ${karpathySkillFile}.
+    ${aiSources.provenance "karpathy-skills" karpathySkillRel}.
 
     Precedence: where it says to stop and ask when uncertain, or to present
     multiple interpretations instead of picking one, follow the harness and
@@ -41,6 +42,9 @@ in
     };
 
   config = mkIf cfg.enable {
-    agentInstructions.text = codingBehaviorInstructions;
+    agentInstructions.sections = [{
+      name = "coding-behavior";
+      text = codingBehaviorInstructions;
+    }];
   };
 }

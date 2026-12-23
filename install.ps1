@@ -4,11 +4,14 @@
 .DESCRIPTION
     1. Takes modules\windows and hosts\<host>\windows from a local checkout (-Source, or the folder this
        script is in) or downloads them from GitHub (-Ref) when run as a one-liner.
-    2. Mirrors them to %LOCALAPPDATA%\nix-dotfiles\windows (code + host config; staged next to
-       it and swapped in as a whole on every run).
+    2. Copies them to %LOCALAPPDATA%\nix-dotfiles\windows (code + host config; staged next to it,
+       verified by hash and swapped in as a whole on every run).
        Mutable state stays in %LOCALAPPDATA%\nix-dotfiles\windows-state.
     3. Registers the scheduled task 'nix-dotfiles-windows-health' (normal rights; at logon and weekly,
        catch-up when a run was missed) unless -NoTask.
+    3a. With -AiBundle, copies the Nix-built AI bundle the same way (nix build .#windows-ai-bundle-<host>) to
+       <install root>\ai-bundle; without it, the previously installed bundle stays (with a warning).
+       The bundle is only built in WSL, so the GitHub one-liner never changes it.
     4. Applies the declared state once (Test-WindowsHealth.ps1 -Fix) unless -NoApply.
     Without hosts\<host>\windows, steps 3 and 4 are skipped unless -AllowDefaults: an undeclared machine
     is never changed silently. No administrator rights needed. Idempotent: run it again to update.
@@ -27,8 +30,15 @@
     Do not run the health check with -Fix after installing.
 .PARAMETER AllowDefaults
     Register the task and apply even when the host has no config (module defaults only).
+.PARAMETER AiBundle
+    Folder of a Windows AI bundle to install (scripts/windows-apply.sh builds it and passes it). Its
+    manifest.json must be for -HostName.
 .PARAMETER Uninstall
-    Remove the scheduled task and the installed files. State is kept.
+    Remove the scheduled task and the installed files; AI files deployed into the profile are moved to
+    the quarantine folder (only those the state lists as owned). State is kept.
+.NOTES
+    NIX_DOTFILES_WINDOWS_INSTALL overrides the install root and disables every scheduled-task
+    operation (tests only).
 .EXAMPLE
     # One-liner on any Windows machine (Windows PowerShell or PowerShell 7):
     irm https://raw.githubusercontent.com/Nickolaus/nix-dotfiles/main/install.ps1 | iex
@@ -49,6 +59,7 @@ param(
     [switch]$NoTask,
     [switch]$NoApply,
     [switch]$AllowDefaults,
+    [string]$AiBundle,
     [switch]$Uninstall
 )
 # Keep this file ASCII: it also runs through `irm | iex` and on Windows PowerShell 5.1.
@@ -59,18 +70,46 @@ param(
     $ErrorActionPreference = 'Stop'
     $repo = 'Nickolaus/nix-dotfiles'
     $taskName = 'nix-dotfiles-windows-health'
-    $installRoot = Join-Path $env:LOCALAPPDATA 'nix-dotfiles\windows'
+    $installRoot = if ($env:NIX_DOTFILES_WINDOWS_INSTALL) { $env:NIX_DOTFILES_WINDOWS_INSTALL } else { Join-Path $env:LOCALAPPDATA 'nix-dotfiles\windows' }
     $staging = "$installRoot.new"
     $retired = "$installRoot.old"
+    # A test install root never touches the real scheduled task.
+    $manageTask = -not $env:NIX_DOTFILES_WINDOWS_INSTALL
     $stateRoot = if ($env:NIX_DOTFILES_WINDOWS_STATE) { $env:NIX_DOTFILES_WINDOWS_STATE } else { Join-Path $env:LOCALAPPDATA 'nix-dotfiles\windows-state' }
     $winPS = Join-Path $env:WINDIR 'System32\WindowsPowerShell\v1.0\powershell.exe'
 
     function Write-Step([string]$Text) { Write-Host "==> $Text" -ForegroundColor Cyan }
 
-    function Invoke-Mirror([string]$From, [string]$To) {
-        robocopy $From $To /MIR /NFL /NDL /NJH /NJS /NP /R:1 /W:1 | Out-Null
+    function Get-TreeHashes([string]$Dir) {
+        # Relative path -> SHA256 of every file below $Dir. The trees copied here hold no junctions
+        # (a checkout's modules\windows, hosts\<host>\windows, or a Nix-built bundle without symlinks).
+        $base = (Get-Item -LiteralPath $Dir).FullName.TrimEnd('\')
+        $map = @{}
+        foreach ($f in @(Get-ChildItem -LiteralPath $Dir -Recurse -File -Force)) {
+            $map[$f.FullName.Substring($base.Length + 1)] = (Get-FileHash -LiteralPath $f.FullName -Algorithm SHA256).Hash
+        }
+        $map
+    }
+
+    function Copy-Tree([string]$From, [string]$To) {
+        # Copies $From into the not yet existing $To inside the staging folder and verifies every file by
+        # hash. Copying into an empty target matters: robocopy treats files with equal size and timestamp
+        # as unchanged and skips them
+        # (https://learn.microsoft.com/en-us/windows-server/administration/windows-commands/robocopy),
+        # and every file in the Nix store carries the same mtime (1970-01-01T00:00:01Z, observed), so a
+        # mirror over an existing copy would miss a changed bundle file of unchanged size. The hash check
+        # turns any other incomplete copy into an error before the staged tree is swapped in.
+        if (Test-Path -LiteralPath $To) { throw "Copy-Tree target $To already exists" }
+        # /A-:R: Nix store files are read-only; the installed copy must stay replaceable.
+        robocopy $From $To /E /A-:R /NFL /NDL /NJH /NJS /NP /R:1 /W:1 | Out-Null
         if ($LASTEXITCODE -ge 8) { throw "robocopy $From -> $To failed with exit code $LASTEXITCODE" }
         $global:LASTEXITCODE = 0
+        $want = Get-TreeHashes $From
+        $have = Get-TreeHashes $To
+        $bad = @($want.Keys | Where-Object { $have[$_] -ne $want[$_] })
+        if ($bad.Count -or $have.Count -ne $want.Count) {
+            throw "copy of $From is incomplete ($($have.Count) of $($want.Count) files, $($bad.Count) differ); install left unchanged"
+        }
     }
 
     function Get-SourceRev([string]$Dir) {
@@ -84,10 +123,31 @@ param(
         if ($dirty) { "$r-dirty" } else { "$r" }
     }
 
+    function Read-AiBundleManifest([string]$Dir) {
+        $m = Join-Path $Dir 'manifest.json'
+        if (-not (Test-Path -LiteralPath $m)) { throw "No manifest.json in AI bundle $Dir" }
+        $j = [IO.File]::ReadAllText($m) | ConvertFrom-Json
+        if ($j.schemaVersion -ne 1) { throw "AI bundle $Dir has schemaVersion $($j.schemaVersion), expected 1" }
+        $j
+    }
+
+    # An install interrupted between the two renames of the swap left only .old: put it back first, so the
+    # installed AI bundle and the uninstall module are found.
+    if ((Test-Path -LiteralPath $retired) -and -not (Test-Path -LiteralPath $installRoot)) { Move-Item -LiteralPath $retired -Destination $installRoot }
+
     if ($Uninstall) {
-        if (Get-ScheduledTask -TaskName $taskName -ErrorAction SilentlyContinue) {
+        # The task first, or a run in between would deploy the AI files again.
+        if ($manageTask -and (Get-ScheduledTask -TaskName $taskName -ErrorAction SilentlyContinue)) {
             Unregister-ScheduledTask -TaskName $taskName -Confirm:$false -ErrorAction Stop
             Write-Step "Removed scheduled task $taskName"
+        }
+        # Then the AI files in the profile, with the installed module (it knows what it owns).
+        $aiModule = Join-Path $installRoot 'modules\ai\Ai.psm1'
+        if (Test-Path -LiteralPath $aiModule) {
+            Import-Module (Join-Path $installRoot 'modules\WindowsSetup.psm1') -Force
+            Import-Module $aiModule -Force
+            foreach ($q in @(Uninstall-AiFiles)) { Write-Step "Moved $($q.Root) to $(if ($q.Quarantine) { $q.Quarantine } else { 'nowhere (unregistered)' })" }
+            if (Test-AiStillOwned) { throw "Some AI files or MCP servers could not be removed (see the warnings above). $installRoot is kept: fix the cause and run -Uninstall again." }
         }
         foreach ($d in $installRoot, $staging, $retired) {
             if (Test-Path -LiteralPath $d) { Remove-Item -LiteralPath $d -Recurse -Force; Write-Step "Removed $d" }
@@ -131,10 +191,30 @@ param(
         #    swap it in, so an interrupted install never leaves new modules with an old or missing host config.
         Write-Step "Installing to $installRoot (host: $HostName)"
         if (Test-Path -LiteralPath $staging) { Remove-Item -LiteralPath $staging -Recurse -Force }
-        Invoke-Mirror $modules (Join-Path $staging 'modules')
+        Copy-Tree $modules (Join-Path $staging 'modules')
         $hostTarget = Join-Path $staging 'host'
-        if ($declared) { Invoke-Mirror $hostDir $hostTarget }
+        if ($declared) { Copy-Tree $hostDir $hostTarget }
         else { New-Item -ItemType Directory -Path $hostTarget | Out-Null }
+        # 2a. AI bundle: part of the staged tree, replaced only when a new one is given.
+        $aiTarget = Join-Path $installRoot 'ai-bundle'
+        $aiStaged = Join-Path $staging 'ai-bundle'
+        if ($AiBundle) {
+            $m = Read-AiBundleManifest $AiBundle
+            if ("$($m.host)" -ne $HostName) { throw "AI bundle $AiBundle is for host '$($m.host)', not '$HostName'" }
+            Write-Step "Installing AI bundle (rev $($m.repoRev)) to $aiTarget"
+            Copy-Tree $AiBundle $aiStaged
+        } elseif (Test-Path -LiteralPath (Join-Path $aiTarget 'manifest.json')) {
+            # An unusable installed bundle must not block an update of the modules.
+            $old = $null; $why = ''
+            try { $old = Read-AiBundleManifest $aiTarget } catch { $why = $_.Exception.Message }
+            if ($old -and "$($old.host)" -ne $HostName) { $why = "it is for host '$($old.host)'" }
+            if ($why) { Write-Warning "Dropping the installed AI bundle ($why). Run scripts/windows-apply.sh in WSL to deliver a new one." }
+            else {
+                Write-Warning ("No -AiBundle: keeping the installed AI bundle (rev $($old.repoRev)). " +
+                    'Only scripts/windows-apply.sh in WSL builds a new one.')
+                Copy-Tree $aiTarget $aiStaged
+            }
+        }
         [ordered]@{ hostName = $HostName; source = $origin; rev = $rev; installedAt = (Get-Date -Format s) } |
             ConvertTo-Json | Set-Content -LiteralPath (Join-Path $staging 'install.json') -Encoding UTF8
         if (Test-Path -LiteralPath $installRoot) {
@@ -152,7 +232,7 @@ param(
         $converge = $declared -or $AllowDefaults
         if (-not $converge) {
             # A task left from an earlier install would keep running -Fix with defaults only: remove it.
-            if (Get-ScheduledTask -TaskName $taskName -ErrorAction SilentlyContinue) {
+            if ($manageTask -and (Get-ScheduledTask -TaskName $taskName -ErrorAction SilentlyContinue)) {
                 Unregister-ScheduledTask -TaskName $taskName -Confirm:$false -ErrorAction Stop
                 Write-Step "Removed existing scheduled task $taskName (host is not declared)"
             }
@@ -161,7 +241,7 @@ param(
         }
 
         # 3. Scheduled task: Windows PowerShell 5.1 (always present), normal rights, headless, never prompts.
-        if ($converge -and -not $NoTask) {
+        if ($converge -and -not $NoTask -and $manageTask) {
             Write-Step "Registering scheduled task $taskName"
             $runner = Join-Path $installRoot 'modules\Test-WindowsHealth.ps1'
             $user = [Security.Principal.WindowsIdentity]::GetCurrent().Name

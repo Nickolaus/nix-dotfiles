@@ -1,6 +1,7 @@
 # Windows modules
 
-The Windows side of a host: Start menu, declared settings, and package ownership, kept in shape by a
+The Windows side of a host: Start menu, declared settings, package ownership, and the AI agent files
+of Claude Code and Codex, kept in shape by a
 deterministic health check. Nix does not run on Windows, so these modules are PowerShell and JSON.
 The split mirrors the Nix side: **modules define the mechanism, hosts set the values.**
 
@@ -20,6 +21,9 @@ modules/windows/
 │   └── Settings.psm1
 ├── packages/                       # one app = one Windows package manager (winget, scoop)
 │   ├── Packages.psm1
+│   └── defaults/
+├── ai/                             # deploys the Nix-built AI bundle as owned files
+│   ├── Ai.psm1
 │   └── defaults/
 └── tests/
     └── Invoke-WindowsTests.ps1     # regression tests (temp copies only), run on 5.1 and 7
@@ -47,9 +51,10 @@ update.
 | `-Ref` | branch, tag or commit to download (one-liner only); default `main` |
 | `-Source` | repository root to install from; default: the checkout `install.ps1` is in, else GitHub |
 | `-Rev` | revision label for `install.json` (set by `windows-apply.sh`) |
+| `-AiBundle` (built unless `--no-ai`) | AI bundle folder to install (see [AI agents](#ai-agents)); without it the installed bundle stays |
 | `-NoTask` (`--no-task`), `-NoApply` (`--no-apply`) | skip the scheduled task / the first `-Fix` run |
 | `-AllowDefaults` (`--allow-defaults`) | converge a host without config (module defaults only) |
-| `-Uninstall` (`--uninstall`) | remove task and installed files; state is kept |
+| `-Uninstall` (`--uninstall`) | remove task and installed files; deployed AI files go to quarantine; state is kept |
 
 A machine without `hosts/<name>/windows` is installed but never changed: no task, no `-Fix`, unless
 `-AllowDefaults`. Pass parameters to the one-liner with
@@ -58,8 +63,8 @@ without an integrity check, as every `irm | iex` does; pin `-Ref` to a commit if
 
 | Location | Content |
 |---|---|
-| `%LOCALAPPDATA%\nix-dotfiles\windows\` | Deployed code, host config, `install.json`. Replaced on every install: never edit here. |
-| `%LOCALAPPDATA%\nix-dotfiles\windows-state\` | Mutable state: `reports\latest.json`, `reports\history.log`, `quarantine\<date_time>\` (one folder per run), `snapshots\`. Override with `NIX_DOTFILES_WINDOWS_STATE`. |
+| `%LOCALAPPDATA%\nix-dotfiles\windows\` | Deployed code, host config, `install.json`, `ai-bundle\`. Replaced on every install: never edit here. |
+| `%LOCALAPPDATA%\nix-dotfiles\windows-state\` | Mutable state: `reports\latest.json`, `reports\history.log`, `quarantine\<date_time>\` (one folder per run), `snapshots\`, `ai\` (owned AI files). Override with `NIX_DOTFILES_WINDOWS_STATE`. |
 
 ## Configuration overlay
 
@@ -84,6 +89,7 @@ which apps go where) belong to the host.
 | `startmenu/health.json` | `minCategorySize`, `allowOther` (apps that may stay in Other), `allowDuplicates` |
 | `settings/desired-settings.json` | `settings`: `{ type: "registry", key: "HKCU:\\...", name, value, kind? (default DWord), description }` (repaired by `-Fix`) or `{ type: "json", file, path: "dot.path", value, description }` (files owned by running apps: reported only) |
 | `packages/packages.json` | `expectedManagers` (`winget`, `scoop`; must be readable), `aliases` (normalized key -> key), `allowMultiple` (keys allowed under two managers) |
+| `ai/ai.json` | `requireBundle` (missing bundle is FAIL, not SKIP), `collision` (`warn` or `quarantine`), `skipTargets` (bundled clients not deployed here), `claudeMcp` (register Claude Code MCP servers, default `false`). What the bundle contains is decided in Nix, see [AI agents](#ai-agents) |
 
 ## Health check
 
@@ -113,10 +119,23 @@ when the set of warnings changed since the last run.
 | `settings` | FAIL | setting differs from `desired-settings.json` (type-strict) | registry entries |
 | `pkg-coverage` | FAIL | an expected package manager could not be read: the package check would be blind | -- |
 | `packages` | FAIL | an app is managed by more than one package manager | -- |
+| `ai-bundle` | FAIL | AI bundle missing or invalid while files are owned or `requireBundle` is set (else SKIP) | -- |
+| `ai-bundle-stale` | WARN | the bundle was built from another revision than the installed modules | -- |
+| `ai-files` | FAIL | an owned AI file is missing, differs, or is no longer in the bundle | copies from the bundle; replaced and pruned files go to quarantine |
+| `ai-claude-mcp` | FAIL | the MCP servers this module registered (its sidecar, not a live query) differ from the bundle (only with `claudeMcp`) | `claude mcp add-json` / `remove`, never while Claude Code runs |
+| `ai-collision` | WARN | a managed path or MCP name is held by something this module does not own (junction, own skill, extra file) | left alone; `collision: quarantine` moves unmanaged real files aside where the bundle has a file or folder of that name, never junctions or extra files |
 | `error` | FAIL | a feature check crashed (message and location in the report) | -- |
 
 ## Workflows
 
+- **AI files changed in Nix** (skills, instructions, MCP servers): `./scripts/windows-apply.sh` builds
+  `.#windows-ai-bundle-<host>` and installs it; `--check` compares the profile with a fresh build
+  without changing anything.
+- **`ai-collision` lists a path:** something not deployed by this module holds it (an Orca skill
+  junction, a hand-made skill). Rename one of them, or set `collision: quarantine` in
+  `hosts/<host>/windows/ai/ai.json` to move a real file or folder aside (junctions are never touched).
+- **An AI file was edited in the profile:** `-Fix` restores it; the edited copy is in
+  `quarantine\<date_time>\ai\`.
 - **New app shows up under `uncategorized`:** add its display name to
   `hosts/<host>/windows/startmenu/category-rules.json`, then re-install.
 - **`junk` lists a shortcut:** review it; either `Invoke-StartMenuJunk.ps1 -Apply` (moves it to
@@ -132,6 +151,60 @@ when the set of warnings changed since the last run.
 - **A new feature:** add `<feature>/<Feature>.psm1` with a `Get-<Feature>Health` function that returns
   `New-WsResult` objects, optional `defaults/`, and one line in the feature registry at the top of
   `Test-WindowsHealth.ps1`; document its checks here.
+
+## AI agents
+
+The AI agent setup (global instructions, skills, MCP servers) is declared once in Nix for every
+host. For a WSL host with `aiAgents.windows.enable` (`hosts/shared/ai-agents-windows.nix`), the flake
+also renders it for native Windows: `nix build .#windows-ai-bundle-<host>`
+(`home/features/ai/windows-bundle.nix`, packaged by `flake/windows-ai-bundle.nix`). The
+bundle holds real files only:
+
+| Bundle path | Deployed to (`%USERPROFILE%`) | Source |
+|---|---|---|
+| `home/.claude/CLAUDE.md` | Claude Code user memory | `agentInstructions.windowsText`: sections whose `platforms` include `windows` |
+| `home/.claude/skills/<name>/` | Claude Code personal skills | catalog skills whose `platforms` include `windows` |
+| `home/.codex/AGENTS.md` | Codex global instructions | same text as `CLAUDE.md` |
+| `home/.codex/managed_config.toml` | Codex managed config (overrides `config.toml` keys) | MCP servers, `shell_environment_policy`, `commit_attribution` |
+| `home/.agents/skills/<name>/` | Codex user skills | as for Claude Code |
+| `claude/mcp/<name>.json` | `claude mcp add-json --scope user` (only with `claudeMcp`) | MCP servers |
+| `manifest.json` | -- | owned roots per client, MCP names, repository and input revisions |
+
+What goes in is decided in Nix: `aiAgents.windows.targets` (default Claude Code and Codex),
+`platforms` on MCP servers, skills and instruction sections (`hosts/shared/ai-agents.nix`,
+`hosts/shared/ai-agent-catalog.nix`, `home/features/ai/agent-instructions.nix`; assertions keep
+Linux-only tools such as hooks, RTK, Graphify, codebase-memory and store paths out). MCP servers are
+launched with `cmd /c npx -y <pkg>@<version>` and `uvx`; servers that need a token (GitHub) are not in
+the bundle yet. Codex talks to OpenAI directly (no proxy base URL). Building the bundle scans it
+(`scanScript` in `windows-bundle.nix`), so `windows-apply.sh` and `nix flake check` cannot get an
+unscanned one: store paths, `/run/` paths, token patterns (including `github_pat_`), symlinks, the
+Linux-only denylist, and names Windows cannot hold (reserved characters, trailing dot or space,
+`CON`/`NUL`/`COM1`-style device names, paths differing only in case) fail the build.
+`install.ps1` copies it into the staged install tree, verifies every file's hash against the source,
+and swaps the whole tree in by rename (robocopy `/MIR` would skip a changed file of unchanged size: every store file has
+the same mtime).
+
+`Ai.psm1` copies the bundle's `home/` byte-exact and records every root it wrote in
+`windows-state\ai\state.json`; only those are ever replaced, pruned or uninstalled, and always to
+`quarantine\<date_time>\ai\`. Pruning or uninstalling a folder root moves only the files it deployed:
+files you added inside stay where they are, with the folders that hold them. The state is written
+before the first copy, so a killed run is resumed, not reported as a collision. A corrupt
+`state.json` is kept as `state.json.corrupt-<date_time>` and ownership is rebuilt from identical
+content; one that cannot be read stops the run. `-Uninstall` keeps the installed copy and fails while
+anything owned is left, so it can be run again. It never writes
+`settings.json`, `config.toml`, `hooks.json`, `.claude.json` or anything it does not own: an existing
+file or folder at a managed path is a collision (WARN), identical content is adopted, and junctions
+or symbolic links (Orca skills) are never entered or moved, at a root or anywhere below it. A root
+that fails (a locked file) is reported as `ai-files` FAIL and stays owned; the others are still
+handled. Claude Code MCP servers go through the `claude` CLI only with `claudeMcp: true`; the sidecar
+`windows-state\ai\claude-mcp.json` lists what it added, and nothing changes while Claude Code runs
+(any `claude.exe` except the Claude desktop app, including the desktop app's own Claude Code
+sessions, or `node` running the npm package). An npm `claude.cmd` shim is bypassed for its package
+entry, because `cmd.exe` would mangle the JSON argument. Environment overrides for tests:
+`NIX_DOTFILES_WINDOWS_AI_HOME` (profile root), `NIX_DOTFILES_WINDOWS_AI_BUNDLE`,
+`NIX_DOTFILES_WINDOWS_AI_CLAUDE` (CLI path), `NIX_DOTFILES_WINDOWS_AI_CLAUDE_PROCESS` (process name
+that counts as a running Claude Code), `NIX_DOTFILES_WINDOWS_INSTALL` (install root; disables
+scheduled-task changes).
 
 ## Conventions
 
@@ -165,3 +238,27 @@ when the set of warnings changed since the last run.
   ([safe.directory](https://git-scm.com/docs/git-config#Documentation/git-config.txt-safedirectory)),
   so `windows-apply.sh` passes the revision with `-Rev`.
 - Never move a pinned shortcut: pins reference the `.lnk` path.
+- AI paths follow the vendors' documentation: Claude Code reads `~/.claude` as
+  `%USERPROFILE%\.claude` on Windows, user memory from `~/.claude/CLAUDE.md`, personal skills from
+  `~/.claude/skills/<name>/SKILL.md`, and keeps user-scope MCP servers in `~/.claude.json`, managed
+  through `claude mcp add-json` / `claude mcp remove`
+  ([settings](https://code.claude.com/docs/en/settings), [skills](https://code.claude.com/docs/en/skills),
+  [MCP](https://code.claude.com/docs/en/mcp)). Hooks run in Git Bash on Windows, so the Linux hook
+  set is not ported ([hooks](https://code.claude.com/docs/en/hooks)). Codex reads
+  `~/.codex/managed_config.toml` over `config.toml`
+  ([managed configuration](https://learn.chatgpt.com/docs/enterprise/managed-configuration); the page
+  calls it the "legacy device-managed" mechanism and recommends Agent security Defaults for
+  cloud-managed starting values, checked 2026-12-22), global
+  instructions from `~/.codex/AGENTS.md` up to `project_doc_max_bytes` (32 KiB; asserted in Nix)
+  ([AGENTS.md](https://learn.chatgpt.com/docs/agent-configuration/agents-md)) and user skills from
+  `~/.agents/skills` ([skills](https://learn.chatgpt.com/docs/build-skills)).
+- Observed, not documented: the Claude desktop app's executable is also `claude.exe` (file version
+  ProductName `Claude`, under `WindowsApps\Claude_*`), Claude Code's is `Claude Code`; `claude mcp get`
+  has no `--scope` option (Claude Code 2.1.351), so it runs in the state folder, where no project or
+  local server can match.
+- Not documented by either vendor: launching `npx` through `cmd /c` (npm installs it as a `.cmd`
+  shim, which needs a shell to start); `cmd /c npx` checked with npm 11 on Windows 11.
+- `CLAUDE.md` is owned like every other file: notes Claude Code writes into it are replaced by the
+  next `-Fix` (the previous version is in quarantine), just as the read-only link on Linux allows
+  none. Put personal notes in a project `CLAUDE.md` instead.
+- The bundle is only built in WSL; the GitHub one-liner keeps the installed bundle and warns.

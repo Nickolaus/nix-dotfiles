@@ -1,0 +1,4 @@
+{
+  "_comment": "bender: Claude Code and Codex run natively here (aiAgents.windows.enable in hosts/bender/default.nix), so a missing AI bundle means the agents are unconfigured: FAIL, not SKIP.",
+  "requireBundle": true
+}

@@ -190,7 +190,12 @@ in
   };
 
   config = mkIf cfg.enable {
-    agentInstructions.text = hitGateInstructions;
+    # Nix hosts only: the commands named here are Nix-installed helpers.
+    agentInstructions.sections = [{
+      name = "hit-gate";
+      text = hitGateInstructions;
+      platforms = [ "linux" "darwin" ];
+    }];
 
     home.packages = [
       (pkgs.writeShellScriptBin "hit-gate" ''

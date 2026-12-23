@@ -24,6 +24,9 @@ in
     };
 
   config = mkIf cfg.enable {
-    agentInstructions.text = commitWorkflowInstructions;
+    agentInstructions.sections = [{
+      name = "commits";
+      text = commitWorkflowInstructions;
+    }];
   };
 }

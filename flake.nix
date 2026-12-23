@@ -155,6 +155,10 @@
           inherit system;
           modules = [ ./images/installer.nix ];
         }).config.system.build.isoImage;
+      windowsAiBundles = import ./flake/windows-ai-bundle.nix {
+        inherit self lib;
+        systems = flakeSystems;
+      };
       # Standalone Home Manager (non-NixOS Linux, e.g. a plain distro under WSL2).
       # Reuses home/bender.nix with the desktop stack (hyprland/waybar)
       # disabled since there's no Wayland session to run it against.
@@ -241,11 +245,15 @@
           // (lib.optionalAttrs (system == "x86_64-linux") {
             # x86_64 installer - for Intel/AMD systems
             farnsworth-installer = mkInstaller "x86_64-linux";
-          }));
+          })
+          # Native Windows AI bundle per WSL host: windows-ai-bundle-<host>
+          # Build with: nix build .#windows-ai-bundle-bender (scripts/windows-apply.sh does)
+          // windowsAiBundles.packages.${system});
 
       # Unit tests for the pure helper libraries (hosts/shared/ai-agents-lib.nix,
       # hosts/shared/headroom-lib.nix). `nix flake check` builds these, and
       # scripts/check-config.sh already runs it; never in the pre-commit hook.
+      # Plus the Windows AI bundles (flake/windows-ai-bundle.nix), whose build runs their scan.
       checks = forAllSystems (system:
         let
           pkgs = nixpkgs.legacyPackages.${system};
@@ -271,6 +279,6 @@
         in {
           ai-agents-lib = unitTests "ai-agents-lib" "tests/ai-agents-lib.nix";
           headroom-lib = unitTests "headroom-lib" "tests/headroom-lib.nix";
-        });
+        } // windowsAiBundles.checks.${system});
     };
 }
