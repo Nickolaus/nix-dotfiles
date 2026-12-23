@@ -730,7 +730,7 @@ in
       };
     };
 
-    codex.managed.enable = mkEnableOption "system-managed Codex policy under /etc/codex" // {
+    codex.managed.enable = mkEnableOption "system-managed Codex policy under /etc/codex, and managed_config.toml in the native Windows AI bundle" // {
       default = true;
     };
 

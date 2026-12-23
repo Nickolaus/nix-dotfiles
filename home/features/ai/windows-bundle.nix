@@ -52,6 +52,8 @@ let
     aiCfg.mcpServers;
   serversFor = target: filterAttrs
     (_: server: builtins.elem target server.targets
+      # Codex gets its servers through managed_config.toml only.
+      && (target != "codex" || aiCfg.codex.managed.enable)
       # The effective value: a per-target override can add a token too.
       && (aiAgentsLib.effectiveServerFor target server).bearerTokenEnvVar == null)
     windowsServers;
@@ -120,7 +122,7 @@ let
       source = instructionsFile;
       kind = "file";
     }
-    ++ lib.optional (target == "codex") {
+    ++ lib.optional (target == "codex" && aiCfg.codex.managed.enable) {
       root = ".codex/managed_config.toml";
       source = codexManagedConfigFile;
       kind = "file";
