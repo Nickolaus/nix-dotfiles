@@ -4,7 +4,8 @@
 .DESCRIPTION
     1. Takes modules\windows and hosts\<host>\windows from a local checkout (-Source, or the folder this
        script is in) or downloads them from GitHub (-Ref) when run as a one-liner.
-    2. Mirrors them to %LOCALAPPDATA%\nix-dotfiles\windows (code + host config; replaced on every run).
+    2. Mirrors them to %LOCALAPPDATA%\nix-dotfiles\windows (code + host config; staged next to
+       it and swapped in as a whole on every run).
        Mutable state stays in %LOCALAPPDATA%\nix-dotfiles\windows-state.
     3. Registers the scheduled task 'nix-dotfiles-windows-health' (normal rights; at logon and weekly,
        catch-up when a run was missed) unless -NoTask.
@@ -59,6 +60,8 @@ param(
     $repo = 'Nickolaus/nix-dotfiles'
     $taskName = 'nix-dotfiles-windows-health'
     $installRoot = Join-Path $env:LOCALAPPDATA 'nix-dotfiles\windows'
+    $staging = "$installRoot.new"
+    $retired = "$installRoot.old"
     $stateRoot = if ($env:NIX_DOTFILES_WINDOWS_STATE) { $env:NIX_DOTFILES_WINDOWS_STATE } else { Join-Path $env:LOCALAPPDATA 'nix-dotfiles\windows-state' }
     $winPS = Join-Path $env:WINDIR 'System32\WindowsPowerShell\v1.0\powershell.exe'
 
@@ -86,7 +89,9 @@ param(
             Unregister-ScheduledTask -TaskName $taskName -Confirm:$false -ErrorAction Stop
             Write-Step "Removed scheduled task $taskName"
         }
-        if (Test-Path -LiteralPath $installRoot) { Remove-Item -LiteralPath $installRoot -Recurse -Force; Write-Step "Removed $installRoot" }
+        foreach ($d in $installRoot, $staging, $retired) {
+            if (Test-Path -LiteralPath $d) { Remove-Item -LiteralPath $d -Recurse -Force; Write-Step "Removed $d" }
+        }
         Write-Host "State (reports, quarantine, snapshots) kept in $stateRoot."
         return
     }
@@ -122,17 +127,27 @@ param(
         $declared = Test-Path -LiteralPath $hostDir
         if (-not $rev) { $rev = Get-SourceRev $src }
 
-        # 2. Deploy code and host config; nothing mutable lives here.
+        # 2. Deploy code and host config; nothing mutable lives here. Build the complete tree in a staging folder and
+        #    swap it in, so an interrupted install never leaves new modules with an old or missing host config.
         Write-Step "Installing to $installRoot (host: $HostName)"
-        Invoke-Mirror $modules (Join-Path $installRoot 'modules')
-        $hostTarget = Join-Path $installRoot 'host'
+        if (Test-Path -LiteralPath $staging) { Remove-Item -LiteralPath $staging -Recurse -Force }
+        Invoke-Mirror $modules (Join-Path $staging 'modules')
+        $hostTarget = Join-Path $staging 'host'
         if ($declared) { Invoke-Mirror $hostDir $hostTarget }
-        else {
-            if (Test-Path -LiteralPath $hostTarget) { Remove-Item -LiteralPath $hostTarget -Recurse -Force }
-            New-Item -ItemType Directory -Path $hostTarget | Out-Null
-        }
+        else { New-Item -ItemType Directory -Path $hostTarget | Out-Null }
         [ordered]@{ hostName = $HostName; source = $origin; rev = $rev; installedAt = (Get-Date -Format s) } |
-            ConvertTo-Json | Set-Content -LiteralPath (Join-Path $installRoot 'install.json') -Encoding UTF8
+            ConvertTo-Json | Set-Content -LiteralPath (Join-Path $staging 'install.json') -Encoding UTF8
+        if (Test-Path -LiteralPath $installRoot) {
+            # Only when a current install exists: after an interrupted swap, .old is the last good copy.
+            if (Test-Path -LiteralPath $retired) { Remove-Item -LiteralPath $retired -Recurse -Force }
+            Move-Item -LiteralPath $installRoot -Destination $retired
+        }
+        try { Move-Item -LiteralPath $staging -Destination $installRoot }
+        catch {
+            if ((Test-Path -LiteralPath $retired) -and -not (Test-Path -LiteralPath $installRoot)) { Move-Item -LiteralPath $retired -Destination $installRoot }
+            throw
+        }
+        if (Test-Path -LiteralPath $retired) { Remove-Item -LiteralPath $retired -Recurse -Force -ErrorAction SilentlyContinue }
 
         $converge = $declared -or $AllowDefaults
         if (-not $converge) {

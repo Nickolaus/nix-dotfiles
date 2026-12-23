@@ -35,7 +35,8 @@ hosts/<host>/windows/               # host values, same <feature>/<file>.json la
 | WSL, check only (no install, no system changes; writes `reports\check.json`) | `./scripts/windows-apply.sh --check` |
 | A Windows checkout | `.\install.ps1` |
 
-`install.ps1` mirrors the modules and the host config to `%LOCALAPPDATA%\nix-dotfiles\windows`,
+`install.ps1` stages the modules and the host config next to `%LOCALAPPDATA%\nix-dotfiles\windows` and
+swaps the finished tree in (an interrupted install never leaves a half-updated one),
 registers the scheduled task `nix-dotfiles-windows-health`, and applies the declared state once
 (`Test-WindowsHealth.ps1 -Fix`). It needs no administrator rights and is idempotent: re-run it to
 update.
