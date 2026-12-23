@@ -919,7 +919,12 @@ in
               message = "aiAgents.mcpServers.${name}.launcher.executable must be set for a uvx launcher.";
             }
             {
-              assertion = !server.isolateWorkingDirectory && server.workingDirectory == null;
+              # Effective values: a per-target override can set them too.
+              assertion = builtins.all
+                (target:
+                  let effective = aiAgentsLib.effectiveServerFor target server;
+                  in !effective.isolateWorkingDirectory && effective.workingDirectory == null)
+                aiAgentsLib.windowsClientTargets;
               message = "aiAgents.mcpServers.${name}: isolateWorkingDirectory and workingDirectory need the POSIX launcher script; remove \"windows\" from aiAgents.mcpServers.${name}.platforms.";
             }
             {
