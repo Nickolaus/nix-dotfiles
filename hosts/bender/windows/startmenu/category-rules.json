@@ -40,7 +40,10 @@
     "* Tools Command Prompt for VS",
     "Application Verifier *",
     "Windows App Cert Kit",
-    "Windows Software Development Kit"
+    "Windows Software Development Kit",
+    "Python 3.*",
+    "IDLE (Python *)",
+    "PyDoc (Python *)"
   ],
   "Utilities & Tools": [
     "Argus",
