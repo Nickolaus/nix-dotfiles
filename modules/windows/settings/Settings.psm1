@@ -74,7 +74,7 @@ function Get-SettingsHealth([switch]$Fix) {
                 foreach ($part in ($s.path -split '\.')) {
                     # Plain assignment: an if-expression would unroll a one-element array ([1] -> 1; output is
                     # enumerated, see about_Pipelines).
-                    if ($null -ne $node -and $node.PSObject.Properties.Name -contains $part) { $node = $node.$part } else { $node = $null }
+                    if ($null -ne $node -and $null -ne $node.PSObject.Properties[$part]) { $node = $node.$part } else { $node = $null }
                 }
                 if ((ConvertTo-WsComparable $node) -ne (ConvertTo-WsComparable $s.value)) {
                     $drift += "$($s.description): $(ConvertTo-WsComparable $node) (want $(ConvertTo-WsComparable $s.value))"

@@ -98,7 +98,7 @@ $latest = Join-Path $reports "$ReportName.json"
 # A corrupt previous report (power loss mid-write) must not stop every later run.
 $previous = $null
 try { $previous = Read-WsJson $latest } catch { $previous = $null }
-$prevWarnKey = if ($null -ne $previous -and $previous.PSObject.Properties.Name -contains 'warnKey') { $previous.warnKey } else { '' }
+$prevWarnKey = if ($null -ne $previous -and $null -ne $previous.PSObject.Properties['warnKey']) { $previous.warnKey } else { '' }
 $report = [ordered]@{
     time = (Get-Date -Format s); host = (Get-WsHostName); fix = [bool]$Fix
     fail = $fail; warn = $warn; fixed = $fixed; warnKey = $warnKey; results = $results

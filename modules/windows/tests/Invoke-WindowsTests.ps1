@@ -53,6 +53,12 @@ try {
     $r = Merge-WsObject (ConvertFrom-TestJson '{"a":["x"]}') (ConvertFrom-TestJson '{"a":"y"}')
     Assert-That 'merge: scalar over array wins' ($r.a -eq 'y') ($r | ConvertTo-Json -Compress)
 
+    # Empty objects are valid config (StrictMode throws on .Properties.Name of an empty object)
+    $empty = ConvertFrom-TestJson '{}'
+    $r = Merge-WsObject (ConvertFrom-TestJson '{"a":1}') $empty
+    Assert-That 'merge: empty host object keeps defaults' ($r.a -eq 1) ($r | ConvertTo-Json -Compress)
+    Assert-That 'config: value of an empty object is the default' ((Get-WsConfigValue $empty 'x' 'd') -eq 'd') ''
+
     # --- Real overlay: one host entry must not drop the defaults
     Set-Content (Join-Path $hostCfg 'startmenu\junk-rules.json') '{"pathPatterns":["\\\\Extras\\\\"]}' -Encoding UTF8
     $jr = Get-WsConfig 'startmenu' 'junk-rules.json'

@@ -8,7 +8,7 @@ Import-Module (Join-Path (Split-Path -Parent $PSScriptRoot) 'WindowsSetup.psm1')
 
 function Get-PkgKey([string]$Name, $Aliases) {
     $k = ($Name.ToLowerInvariant() -replace '[^a-z0-9]', '')
-    if ($null -ne $Aliases -and $Aliases.PSObject.Properties.Name -contains $k) { $k = $Aliases.$k }
+    if ($null -ne $Aliases -and $null -ne $Aliases.PSObject.Properties[$k]) { $k = $Aliases.$k }
     $k
 }
 

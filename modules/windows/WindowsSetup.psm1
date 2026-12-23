@@ -59,7 +59,7 @@ function Merge-WsObject($Base, $Overlay) {
     $isObj = { param($v) $v -is [System.Management.Automation.PSCustomObject] }
     if (-not (& $isObj $Base) -or -not (& $isObj $Overlay)) { return $Overlay }
     $replace = @()
-    if ($Overlay.PSObject.Properties.Name -contains '_replace') { $replace = @($Overlay._replace) }
+    if ($null -ne $Overlay.PSObject.Properties['_replace']) { $replace = @($Overlay._replace) }
     $out = [ordered]@{}
     foreach ($p in $Base.PSObject.Properties) { $out[$p.Name] = $p.Value }
     foreach ($p in $Overlay.PSObject.Properties) {
@@ -91,7 +91,8 @@ function Get-WsConfig([string]$Feature, [string]$Name) {
 }
 
 function Get-WsConfigValue($Config, [string]$Name, $Default) {
-    if ($null -ne $Config -and $Config.PSObject.Properties.Name -contains $Name) { return $Config.$Name }
+    # Indexer, not .Properties.Name: StrictMode throws on the latter for an empty object ({}).
+    if ($null -ne $Config -and $null -ne $Config.PSObject.Properties[$Name]) { return $Config.$Name }
     $Default
 }
 
