@@ -190,7 +190,8 @@ the same mtime).
 files you added inside stay where they are, with the folders that hold them. The state is written
 before the first copy, so a killed run is resumed, not reported as a collision. A corrupt
 `state.json` is kept as `state.json.corrupt-<date_time>` and ownership is rebuilt from identical
-content; one that cannot be read stops the run. `-Uninstall` keeps the installed copy and fails while
+content; one that cannot be read stops the run. Runs that change files take turns
+(`windows-state\ai\lock`, up to two minutes). `-Uninstall` keeps the installed copy and fails while
 anything owned is left, so it can be run again. It never writes
 `settings.json`, `config.toml`, `hooks.json`, `.claude.json` or anything it does not own: an existing
 file or folder at a managed path is a collision (WARN), identical content is adopted, and junctions

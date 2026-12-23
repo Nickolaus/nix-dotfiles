@@ -497,6 +497,20 @@ public static class FakeClaude {
     $h = @(Get-AiHealth -Fix)
     Assert-That 'ai: a killed first deploy is resumed, not a collision' ((Get-TestCheck $h 'ai-files').Level -eq 'FIXED' -and (Get-TestCheck $h 'ai-collision').Level -eq 'PASS' -and [IO.File]::ReadAllText((Join-Path $one 'SKILL.md')) -eq "two`n" -and (Test-Path (Join-Path $one 'ref'))) "state=$atFirstCopy | $((Get-TestCheck $h 'ai-collision').Items -join ' | ')"
 
+    # Only one run changes files at a time; a dry run does not wait.
+    Remove-Item -LiteralPath (Join-Path $one 'ref')
+    & (Get-Module Ai) { $script:LockTimeoutSec = 1 }
+    $lock = [IO.File]::Open((Join-Path (Split-Path -Parent $aiState) 'lock'), [IO.FileMode]::OpenOrCreate, [IO.FileAccess]::ReadWrite, [IO.FileShare]::None)
+    $blocked = @()
+    try {
+        $dryLevel = (Get-TestCheck @(Get-AiHealth) 'ai-files').Level
+        try { $null = Get-AiHealth -Fix } catch { $blocked += "$_" }
+        try { $null = Uninstall-AiFiles } catch { $blocked += "$_" }
+        $untouched = -not (Test-Path (Join-Path $one 'ref')) -and (Test-Path (Join-Path $one 'SKILL.md'))
+    } finally { $lock.Dispose() }
+    & (Get-Module Ai) { $script:LockTimeoutSec = 120 }
+    Assert-That 'ai: a second writer waits, then gives up without changes' ($dryLevel -eq 'FAIL' -and @($blocked -like '*another run is changing the AI files*').Count -eq 2 -and $untouched -and (Get-TestCheck @(Get-AiHealth -Fix) 'ai-files').Level -eq 'FIXED') "dry=$dryLevel blocked=$($blocked -join ' | ')"
+
     # A state that cannot be read stops the run; a corrupt one is kept aside and rebuilt.
     $lock = [IO.File]::Open($aiState, [IO.FileMode]::Open, [IO.FileAccess]::ReadWrite, [IO.FileShare]::None)
     $threw = $false

@@ -23,6 +23,7 @@ Import-Module (Join-Path (Split-Path -Parent $PSScriptRoot) 'WindowsSetup.psm1')
 
 $script:SchemaVersion = 1
 $script:TmpSuffix = '.nix-dotfiles-tmp'
+$script:LockTimeoutSec = 120
 
 function Get-AiHomeRoot {
     # Where the bundle's home/ tree is deployed. Tests point this at a temporary folder.
@@ -37,6 +38,21 @@ function Get-AiBundleDir {
     $installed = Join-Path (Get-WsInstallRoot) 'ai-bundle'
     if (Test-Path -LiteralPath $installed) { return $installed }
     Join-Path $env:LOCALAPPDATA 'nix-dotfiles\windows\ai-bundle'
+}
+
+function Enter-AiLock {
+    # One writer at a time: the scheduled task and a manual -Fix or uninstall would otherwise see
+    # each other's half-written roots as collisions. An open file handle, so a killed run releases
+    # it. Returns the handle; the caller disposes it.
+    $path = Join-Path (Get-WsStateDir 'ai') 'lock'
+    $until = (Get-Date).AddSeconds($script:LockTimeoutSec)
+    while ($true) {
+        try { return [IO.File]::Open($path, [IO.FileMode]::OpenOrCreate, [IO.FileAccess]::ReadWrite, [IO.FileShare]::None) }
+        catch [IO.IOException] {
+            if ((Get-Date) -ge $until) { throw "another run is changing the AI files (lock $path held for $($script:LockTimeoutSec) s); nothing was changed, try again later" }
+            Start-Sleep -Milliseconds 250
+        }
+    }
 }
 
 function Write-AiUtf8File([string]$Path, [string]$Text) {
@@ -802,26 +818,30 @@ function Get-AiHealth([switch]$Fix) {
                     "bundle $($manifest.RepoRev), modules $installedRev" })) 'AI bundle was built from another revision than the installed modules (re-run scripts/windows-apply.sh from WSL)'
     }
 
-    $r = Invoke-AiSync -Manifest $manifest -Bundle $bundle -SkipTargets $skip -Collision $collision -Fix:$Fix
-    New-WsResult 'ai-files' 'FAIL' $r.Drift 'Managed AI file differs from the bundle' -Fixed $r.Fixed.Count -FixedItems $r.Fixed
-
-    # ai-claude-mcp (FAIL): disabled by default (claudeMcp in ai.json). Disabling it removes what
-    # it registered, so the check also runs while a sidecar still lists servers.
     $claudeMcp = [bool](Get-WsConfigValue $cfg 'claudeMcp' $false)
+
+    $lock = if ($Fix) { Enter-AiLock } else { $null }
     try {
-        $desiredMcp = Get-AiClaudeMcpDesired $manifest $bundle $claudeMcp $skip
-        if (-not $claudeMcp -and -not (Read-AiClaudeMcpState).Count) {
-            New-WsSkip 'ai-claude-mcp' 'claudeMcp is off in ai\ai.json'
-        } else {
-            $m = Sync-AiClaudeMcp -Desired $desiredMcp -Fix:$Fix
-            New-WsResult 'ai-claude-mcp' 'FAIL' $m.Drift 'Claude Code user-scope MCP servers differ from the bundle' -Fixed $m.Fixed.Count -FixedItems $m.Fixed
-            foreach ($c in $m.Collisions) { $r.Collisions += "claude mcp $c" }
-            if ($m.Busy) { $r.Collisions += "claude mcp: $($m.Busy)" }
+        $r = Invoke-AiSync -Manifest $manifest -Bundle $bundle -SkipTargets $skip -Collision $collision -Fix:$Fix
+        New-WsResult 'ai-files' 'FAIL' $r.Drift 'Managed AI file differs from the bundle' -Fixed $r.Fixed.Count -FixedItems $r.Fixed
+
+        # ai-claude-mcp (FAIL): disabled by default (claudeMcp in ai.json). Disabling it removes what
+        # it registered, so the check also runs while a sidecar still lists servers.
+        try {
+            $desiredMcp = Get-AiClaudeMcpDesired $manifest $bundle $claudeMcp $skip
+            if (-not $claudeMcp -and -not (Read-AiClaudeMcpState).Count) {
+                New-WsSkip 'ai-claude-mcp' 'claudeMcp is off in ai\ai.json'
+            } else {
+                $m = Sync-AiClaudeMcp -Desired $desiredMcp -Fix:$Fix
+                New-WsResult 'ai-claude-mcp' 'FAIL' $m.Drift 'Claude Code user-scope MCP servers differ from the bundle' -Fixed $m.Fixed.Count -FixedItems $m.Fixed
+                foreach ($c in $m.Collisions) { $r.Collisions += "claude mcp $c" }
+                if ($m.Busy) { $r.Collisions += "claude mcp: $($m.Busy)" }
+            }
+        } catch {
+            # A CLI timeout or a broken sidecar must not hide the ai-files result above.
+            New-WsResult 'ai-claude-mcp' 'FAIL' @($_.Exception.Message) 'Claude Code MCP servers could not be checked'
         }
-    } catch {
-        # A CLI timeout or a broken sidecar must not hide the ai-files result above.
-        New-WsResult 'ai-claude-mcp' 'FAIL' @($_.Exception.Message) 'Claude Code MCP servers could not be checked'
-    }
+    } finally { if ($lock) { $lock.Dispose() } }
     New-WsResult 'ai-collision' 'WARN' $r.Collisions 'Path or name the bundle manages is held by something else, or could not be changed now (left alone)'
 }
 
@@ -830,39 +850,42 @@ function Uninstall-AiFiles {
     # untouched. A file root moves as a whole; a directory root moves only its owned files, so
     # files the user added inside one stay in place with their folders (Remove-AiOwnedRoot).
     # A root that cannot be moved now stays in state.json, so re-running the uninstall retries it.
-    $script:AiRunStamp = $null
-    $homeRoot = Get-AiHomeRoot
-    $state = Read-AiState
-    if ($state.Corrupt) { throw "$(Get-AiStatePath) is corrupt ($($state.Corrupt)), so the deployed AI files are unknown. Run Test-WindowsHealth.ps1 -Fix to rebuild it, or delete it to leave the AI files in place, then uninstall again." }
-    $ownedFiles = New-Object 'System.Collections.Generic.HashSet[string]' ([StringComparer]::OrdinalIgnoreCase)
-    foreach ($f in $state.Files) { [void]$ownedFiles.Add($f) }
-    $warnings = New-Object System.Collections.Generic.List[string]
-    $leftRoots = New-Object System.Collections.Generic.List[string]
-    $leftFiles = New-Object System.Collections.Generic.List[string]
-    foreach ($e in $state.Invalid) { $warnings.Add("state.json lists '$e', which is not a path inside the profile (ignored)") }
-    foreach ($rel in $state.Roots) {
-        try {
-            $dst = Join-Path $homeRoot $rel
-            if ($null -eq (Get-AiAttributes $dst)) { continue }
-            $link = Get-AiReparseAncestor $homeRoot $rel
-            if ($link) { $warnings.Add("$rel ($link is a junction or symbolic link, left alone)"); continue }
-            $p = Remove-AiOwnedRoot $homeRoot $rel $ownedFiles
-            if ($p.Kept.Count) { $warnings.Add("$rel`: $($p.Kept.Count) file(s) not deployed by nix-dotfiles kept in place: $($p.Kept -join ', ')") }
-            [pscustomobject]@{ Root = $rel; Quarantine = $p.Quarantine }
-        } catch {
-            $leftRoots.Add($rel)
-            foreach ($f in $state.Files) { if ($f -eq $rel -or $f.StartsWith("$rel\", [StringComparison]::OrdinalIgnoreCase)) { $leftFiles.Add($f) } }
-            $warnings.Add("$rel could not be moved ($($_.Exception.Message)); still owned, re-run the uninstall")
+    $lock = Enter-AiLock
+    try {
+        $script:AiRunStamp = $null
+        $homeRoot = Get-AiHomeRoot
+        $state = Read-AiState
+        if ($state.Corrupt) { throw "$(Get-AiStatePath) is corrupt ($($state.Corrupt)), so the deployed AI files are unknown. Run Test-WindowsHealth.ps1 -Fix to rebuild it, or delete it to leave the AI files in place, then uninstall again." }
+        $ownedFiles = New-Object 'System.Collections.Generic.HashSet[string]' ([StringComparer]::OrdinalIgnoreCase)
+        foreach ($f in $state.Files) { [void]$ownedFiles.Add($f) }
+        $warnings = New-Object System.Collections.Generic.List[string]
+        $leftRoots = New-Object System.Collections.Generic.List[string]
+        $leftFiles = New-Object System.Collections.Generic.List[string]
+        foreach ($e in $state.Invalid) { $warnings.Add("state.json lists '$e', which is not a path inside the profile (ignored)") }
+        foreach ($rel in $state.Roots) {
+            try {
+                $dst = Join-Path $homeRoot $rel
+                if ($null -eq (Get-AiAttributes $dst)) { continue }
+                $link = Get-AiReparseAncestor $homeRoot $rel
+                if ($link) { $warnings.Add("$rel ($link is a junction or symbolic link, left alone)"); continue }
+                $p = Remove-AiOwnedRoot $homeRoot $rel $ownedFiles
+                if ($p.Kept.Count) { $warnings.Add("$rel`: $($p.Kept.Count) file(s) not deployed by nix-dotfiles kept in place: $($p.Kept -join ', ')") }
+                [pscustomobject]@{ Root = $rel; Quarantine = $p.Quarantine }
+            } catch {
+                $leftRoots.Add($rel)
+                foreach ($f in $state.Files) { if ($f -eq $rel -or $f.StartsWith("$rel\", [StringComparison]::OrdinalIgnoreCase)) { $leftFiles.Add($f) } }
+                $warnings.Add("$rel could not be moved ($($_.Exception.Message)); still owned, re-run the uninstall")
+            }
         }
-    }
-    Write-AiState $leftRoots.ToArray() $leftFiles.ToArray() ''
-    foreach ($w in $warnings) { Write-Warning "AI uninstall: $w" }
-    # Claude Code MCP servers this module registered (sidecar only).
-    if ((Read-AiClaudeMcpState).Count) {
-        $m = Sync-AiClaudeMcp -Desired ([ordered]@{}) -Fix
-        foreach ($f in $m.Fixed) { [pscustomobject]@{ Root = "claude mcp $f"; Quarantine = '' } }
-        foreach ($w in @($m.Drift) + @($m.Collisions) + @($(if ($m.Busy) { $m.Busy }))) { Write-Warning "AI uninstall: claude mcp $w (still registered; re-run the uninstall)" }
-    }
+        Write-AiState $leftRoots.ToArray() $leftFiles.ToArray() ''
+        foreach ($w in $warnings) { Write-Warning "AI uninstall: $w" }
+        # Claude Code MCP servers this module registered (sidecar only).
+        if ((Read-AiClaudeMcpState).Count) {
+            $m = Sync-AiClaudeMcp -Desired ([ordered]@{}) -Fix
+            foreach ($f in $m.Fixed) { [pscustomobject]@{ Root = "claude mcp $f"; Quarantine = '' } }
+            foreach ($w in @($m.Drift) + @($m.Collisions) + @($(if ($m.Busy) { $m.Busy }))) { Write-Warning "AI uninstall: claude mcp $w (still registered; re-run the uninstall)" }
+        }
+    } finally { $lock.Dispose() }
 }
 
 function Test-AiStillOwned {
