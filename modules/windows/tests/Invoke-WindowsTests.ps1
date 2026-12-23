@@ -140,6 +140,9 @@ try {
     & $sm { $script:StartLayoutCommand = 'throw "layout broken"' }
     $msg = ''; try { $null = Get-SmPinnedList } catch { $msg = "$_" }
     Assert-That 'start layout: a failing export names its error' ($msg -like '*Export-StartLayout failed*layout broken*' -and $msg -notlike '*CLIXML*') $msg
+    & $sm { $script:StartLayoutCommand = 'Write-Error "Element not found"' }
+    $msg = ''; try { $null = Get-SmPinnedList } catch { $msg = "$_" }
+    Assert-That 'start layout: a non-terminating export error is named too' ($msg -like '*exit code 1*Element not found*' -and $msg -notlike '*CLIXML*') $msg
     & $sm { $script:StartLayoutCommand = 'Start-Sleep -Seconds 60'; $script:StartLayoutTimeoutSec = 2 }
     $sw = [Diagnostics.Stopwatch]::StartNew(); $msg = ''
     try { $null = Get-SmPinnedList } catch { $msg = "$_" }
@@ -148,6 +151,16 @@ try {
     $h = @(Get-StartMenuHealth)
     $lv = @($h | Where-Object { $_.Check -in 'start-layout', 'junk', 'junk-pinned', 'pinned-links', 'pins' } | ForEach-Object { "$($_.Check)=$($_.Level)" }) -join ','
     Assert-That 'start layout: a hung export is one FAIL, junk and pin checks are skipped' ($lv -eq 'start-layout=FAIL,junk=SKIP,junk-pinned=SKIP,pinned-links=SKIP,pins=SKIP' -and "$(@($h | Where-Object Check -eq 'start-layout')[0].Items)" -like '*timed out*') $lv
+    Import-Module (Join-Path $mods 'startmenu\StartMenu.psm1') -Force
+
+    # --- The pins are read before the categories fix, which restarts the Start menu host
+    $sm = Get-Module StartMenu
+    & $sm { $script:callOrder = [Collections.Generic.List[string]]::new()
+        function script:Get-SmPinnedList { $script:callOrder.Add('pins'); throw 'layout broken' }
+        function script:Invoke-SmCategories { $script:callOrder.Add('categories') } }
+    $null = @(Get-StartMenuHealth)
+    $order = (& $sm { $script:callOrder }) -join ','
+    Assert-That 'start layout: pins are read once, before the categories fix' ($order -eq 'pins,categories') $order
     Import-Module (Join-Path $mods 'startmenu\StartMenu.psm1') -Force
 
     # --- Category rule overlap (uses a real visible app name)

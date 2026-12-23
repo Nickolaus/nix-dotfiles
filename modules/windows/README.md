@@ -279,6 +279,9 @@ stands in for the scheduled task in `-Unattended`) and `NIX_DOTFILES_WINDOWS_UNA
 - Observed, not documented: `Export-StartLayout` has no timeout and once hung every caller until
   `StartMenuExperienceHost` was restarted, so it runs in a child process that is killed after 30 s
   (`start-layout`).
+- Observed, not documented: right after `StartMenuExperienceHost` restarts (the `categories` fix
+  restarts it), `Export-StartLayout` fails with "Element not found", so the health check reads the
+  pins before that fix.
 - Observed, not documented: ending the Linux side of a WSL interop call (`timeout`, TERM or KILL)
   ends the Windows `powershell.exe` too; `install.ps1 -Unattended` still has its own deadline, which
   also ends the processes it started (`taskkill /T`). `powershell.exe` starts through interop
