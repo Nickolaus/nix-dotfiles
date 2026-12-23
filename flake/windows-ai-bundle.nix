@@ -11,6 +11,10 @@
 #                                               (scanScript in windows-bundle.nix), so no
 #                                               unscanned bundle can be delivered
 #
+# Both are the delivered bundle (aiAgentsWindows.bundle, manifest with repoRev). Its
+# revision-free twin aiAgentsWindows.bundleContent is only a change key for the switch-time
+# Windows apply (home/features/windows/apply-on-switch.nix) and is built as its input.
+#
 # Built from nixosConfigurations, not homeConfigurations: the MCP servers and catalog skills are
 # system options, which a standalone Home Manager configuration does not have.
 let

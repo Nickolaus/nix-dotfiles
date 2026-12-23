@@ -268,3 +268,6 @@ scheduled-task changes).
   next `-Fix` (the previous version is in quarantine), just as the read-only link on Linux allows
   none. Put personal notes in a project `CLAUDE.md` instead.
 - The bundle is only built in WSL; the GitHub one-liner keeps the installed bundle and warns.
+  `windows-ai-bundle-<host>` is a copy of a revision-free content derivation plus `repoRev` in
+  `manifest.json` (`home/features/ai/windows-bundle.nix`), so the switch-time run can be keyed on
+  the content only.
