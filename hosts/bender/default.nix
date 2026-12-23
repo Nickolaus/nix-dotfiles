@@ -10,6 +10,7 @@
     ../shared/ai-agents-default.nix
     ../shared/nix-settings-nixos.nix
     ../shared/fonts.nix
+    ../shared/windows-setup.nix
   ];
 
   wsl.enable = true;
@@ -20,6 +21,13 @@
   # instructions, skills and MCP servers into the bundle scripts/windows-apply.sh delivers
   # (flake output windows-ai-bundle-bender, deployed by modules/windows/ai).
   aiAgents.windows.enable = true;
+
+  # Every `nixos-rebuild switch` that changes the Windows inputs (modules/windows,
+  # hosts/bender/windows, the AI bundle) also updates the existing Windows install
+  # (home/features/windows/apply-on-switch.nix). The first install and the first AI
+  # deployment stay manual: scripts/windows-apply.sh.
+  windowsSetup.applyOnSwitch = true;
+  windowsSetup.checkout = "/home/C.Hessel/.config/nix-dotfiles";
 
   system.stateVersion = "26.05";
   networking.hostName = "bender";

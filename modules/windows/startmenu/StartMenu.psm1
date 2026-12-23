@@ -74,13 +74,46 @@ function Get-SmShortcut {
     }
 }
 
+$script:StartLayoutTimeoutSec = 30
+# PowerShell code that writes the layout to the path in $args[0]; tests replace it.
+$script:StartLayoutCommand = 'Export-StartLayout -Path $args[0]'
+
 function Get-SmPinnedList {
-    $tmp = Join-Path $env:TEMP ("smpins-{0}.json" -f $PID)
-    Export-StartLayout -Path $tmp
+    # Export-StartLayout asks the Start menu host for its layout and has no timeout of its own; with
+    # a hung StartMenuExperienceHost it never returned and held every caller (observed). So it runs
+    # in a Windows PowerShell child process that is killed after $script:StartLayoutTimeoutSec.
+    $tmp = Join-Path $env:TEMP ("smpins-{0}-{1}.json" -f $PID, [guid]::NewGuid().ToString('N'))
+    $code = "& { $script:StartLayoutCommand } '$($tmp -replace "'", "''")'"
+    $psi = New-Object System.Diagnostics.ProcessStartInfo
+    $psi.FileName = Join-Path $env:WINDIR 'System32\WindowsPowerShell\v1.0\powershell.exe'
+    # Text: with -EncodedCommand and a redirected stderr, errors are written as CLIXML otherwise.
+    $psi.Arguments = '-NoProfile -NonInteractive -OutputFormat Text -EncodedCommand ' + [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($code))
+    $psi.UseShellExecute = $false
+    # Windows PowerShell 5.1 must use its own module path, not the one of a PowerShell 7 caller.
+    $psi.EnvironmentVariables.Remove('PSModulePath')
+    $psi.CreateNoWindow = $true
+    $psi.RedirectStandardError = $true
+    $psi.RedirectStandardOutput = $true
+    $p = [System.Diagnostics.Process]::Start($psi)
     try {
+        # Read both streams asynchronously, so a chatty child cannot block on a full pipe.
+        $err = $p.StandardError.ReadToEndAsync()
+        $null = $p.StandardOutput.ReadToEndAsync()
+        if (-not $p.WaitForExit($script:StartLayoutTimeoutSec * 1000)) {
+            try { $p.Kill() } catch { }
+            throw ("Export-StartLayout timed out after $($script:StartLayoutTimeoutSec) s; restart " +
+                'StartMenuExperienceHost (Stop-Process -Name StartMenuExperienceHost -Force) and run again')
+        }
+        $p.WaitForExit()
+        if ($p.ExitCode -ne 0 -or -not (Test-Path -LiteralPath $tmp)) {
+            throw "Export-StartLayout failed (exit code $($p.ExitCode)): $(($err.Result -split "`r?`n" | Where-Object { $_ } | Select-Object -First 3) -join ' ')"
+        }
         (Get-Content -LiteralPath $tmp -Raw -Encoding UTF8 | ConvertFrom-Json).pinnedList |
             ForEach-Object { $_.PSObject.Properties.Value | Select-Object -First 1 }
-    } finally { Remove-Item -LiteralPath $tmp -ErrorAction SilentlyContinue }
+    } finally {
+        $p.Dispose()
+        Remove-Item -LiteralPath $tmp -ErrorAction SilentlyContinue
+    }
 }
 
 function Get-SmCategoryDiff {
@@ -164,8 +197,10 @@ function Get-SmJunkReason($Shortcut, $Rules) {
 function Invoke-SmJunk {
     # Finds junk shortcuts; with -Apply moves them to the quarantine state folder (all-users ones need admin).
     # -Classes limits what -Apply moves (the unattended -Fix passes junk-rules autoFix); the rest stays 'found'.
-    param([switch]$Apply, [string[]]$Classes, [System.Collections.IDictionary]$Roots)
+    # -Pinned: the pins as Get-SmPinnedList returns them, when the caller has read them already.
+    param([switch]$Apply, [string[]]$Classes, [System.Collections.IDictionary]$Roots, [object[]]$Pinned)
     if ($Apply -and $Roots) { throw '-Roots is for testing only and cannot be combined with -Apply.' }
+    if (-not $PSBoundParameters.ContainsKey('Pinned')) { $Pinned = @(Get-SmPinnedList) }
     $rules = Get-WsConfig 'startmenu' 'junk-rules.json'
     $isAdmin = Test-WsIsAdmin
     # One folder per run, so a shortcut that comes back never replaces the copy quarantined earlier.
@@ -173,14 +208,14 @@ function Invoke-SmJunk {
     $shortcuts = if ($Roots) { Get-SmShortcut -Roots $Roots } else { Get-SmShortcut }
     # Pins reference the .lnk path: moving a pinned shortcut breaks the pin, so pinned junk is never moved.
     # Pinned and needs-admin are classified in dry runs too, so a check and a -Fix run report the same levels.
-    $pinned = @{}
-    foreach ($p in @(Get-SmPinnedList)) { if ($p) { $pinned[[Environment]::ExpandEnvironmentVariables("$p").ToLowerInvariant()] = 1 } }
+    $pinnedSet = @{}
+    foreach ($p in @($Pinned)) { if ($p) { $pinnedSet[[Environment]::ExpandEnvironmentVariables("$p").ToLowerInvariant()] = 1 } }
     foreach ($s in $shortcuts) {
         $hit = Get-SmJunkReason $s $rules
         if (-not $hit) { continue }
         $reason = $hit.Reason
         $action = 'found'
-        if ($pinned.ContainsKey($s.Path.ToLowerInvariant())) {
+        if ($pinnedSet.ContainsKey($s.Path.ToLowerInvariant())) {
             $action = 'skipped (pinned)'
         } elseif ($s.Scope -eq 'All' -and -not $isAdmin) {
             $action = 'skipped (needs admin)'
@@ -241,17 +276,27 @@ function Get-StartMenuHealth([switch]$Fix) {
         New-WsResult 'stale-rules' 'WARN' @(Get-SmUnmatchedRules) 'Category rule matches no installed app'
     }
 
-    # junk (FAIL; -Fix quarantines only the autoFix classes, the rest needs a reviewed -Apply; all-users needs admin -> WARN)
-    $autoFix = @(Get-WsConfigValue (Get-WsConfig 'startmenu' 'junk-rules.json') 'autoFix' @())
-    $junk = @(Invoke-SmJunk -Apply:($Fix -and $autoFix.Count -gt 0) -Classes $autoFix)
-    $moved = @($junk | Where-Object Action -eq 'quarantined' | ForEach-Object { "[$($_.Scope)] $($_.Rel)" })
-    New-WsResult 'junk' 'FAIL' @($junk | Where-Object { $_.Action -eq 'found' -or $_.Action -like 'failed: *' } |
-            ForEach-Object { "[$($_.Scope)] $($_.Rel) ($($_.Reason))$(if ($_.Action -ne 'found') { " $($_.Action)" })" }) `
-        'Junk shortcuts present: review, then Invoke-StartMenuJunk.ps1 -Apply (or add the app to keep)' -Fixed $moved.Count -FixedItems $moved
-    New-WsResult 'junk-admin' 'WARN' @($junk | Where-Object Action -eq 'skipped (needs admin)' | ForEach-Object { "[$($_.Scope)] $($_.Rel)" }) `
-        'All-users junk needs admin: run Invoke-StartMenuJunk.ps1 -Apply elevated, from the repository checkout'
-    New-WsResult 'junk-pinned' 'WARN' @($junk | Where-Object Action -eq 'skipped (pinned)' | ForEach-Object { "[$($_.Scope)] $($_.Rel)" }) `
-        'Junk shortcut is pinned, so it was not moved: unpin it or add it to keep'
+    # start-layout (FAIL): the pins are read once. Without them no junk shortcut can be moved (it
+    # might be pinned, and moving it breaks the pin) and no pin can be checked, so those are skipped.
+    $pinned = @()
+    $pinError = $null
+    try { $pinned = @(Get-SmPinnedList) } catch { $pinError = $_.Exception.Message }
+    New-WsResult 'start-layout' 'FAIL' @($pinError) 'Start pins could not be read (junk and pin checks skipped)'
+    if ($pinError) {
+        foreach ($c in 'junk', 'junk-admin', 'junk-pinned') { New-WsSkip $c 'Start pins unreadable (see start-layout)' }
+    } else {
+        # junk (FAIL; -Fix quarantines only the autoFix classes, the rest needs a reviewed -Apply; all-users needs admin -> WARN)
+        $autoFix = @(Get-WsConfigValue (Get-WsConfig 'startmenu' 'junk-rules.json') 'autoFix' @())
+        $junk = @(Invoke-SmJunk -Apply:($Fix -and $autoFix.Count -gt 0) -Classes $autoFix -Pinned $pinned)
+        $moved = @($junk | Where-Object Action -eq 'quarantined' | ForEach-Object { "[$($_.Scope)] $($_.Rel)" })
+        New-WsResult 'junk' 'FAIL' @($junk | Where-Object { $_.Action -eq 'found' -or $_.Action -like 'failed: *' } |
+                ForEach-Object { "[$($_.Scope)] $($_.Rel) ($($_.Reason))$(if ($_.Action -ne 'found') { " $($_.Action)" })" }) `
+            'Junk shortcuts present: review, then Invoke-StartMenuJunk.ps1 -Apply (or add the app to keep)' -Fixed $moved.Count -FixedItems $moved
+        New-WsResult 'junk-admin' 'WARN' @($junk | Where-Object Action -eq 'skipped (needs admin)' | ForEach-Object { "[$($_.Scope)] $($_.Rel)" }) `
+            'All-users junk needs admin: run Invoke-StartMenuJunk.ps1 -Apply elevated, from the repository checkout'
+        New-WsResult 'junk-pinned' 'WARN' @($junk | Where-Object Action -eq 'skipped (pinned)' | ForEach-Object { "[$($_.Scope)] $($_.Rel)" }) `
+            'Junk shortcut is pinned, so it was not moved: unpin it or add it to keep'
+    }
 
     # broken shortcuts (FAIL)
     $broken = @(Get-SmShortcut | Where-Object { $_.Target -and -not (Test-Path -LiteralPath $_.Target) } |
@@ -259,17 +304,20 @@ function Get-StartMenuHealth([switch]$Fix) {
     New-WsResult 'broken' 'FAIL' $broken 'Shortcut target missing'
 
     # pins (FAIL)
-    $pinned = @(Get-SmPinnedList)
-    New-WsResult 'pinned-links' 'FAIL' @($pinned | Where-Object {
-            $_ -like '*.lnk' -and -not (Test-Path -LiteralPath ([Environment]::ExpandEnvironmentVariables($_))) }) `
-        'Pinned shortcut file no longer exists'
-    $desired = @(Get-WsConfigValue (Get-WsConfig 'startmenu' 'desired-pins.json') 'pins' @())
-    if ($desired.Count) {
-        $pinDiff = @(Compare-Object $desired $pinned | ForEach-Object {
-                "$(if ($_.SideIndicator -eq '<=') { 'missing' } else { 'extra' }): $($_.InputObject)" })
-        New-WsResult 'pins' 'FAIL' $pinDiff 'Pinned set differs from desired-pins.json (Start drops pins silently)'
+    if ($pinError) {
+        foreach ($c in 'pinned-links', 'pins') { New-WsSkip $c 'Start pins unreadable (see start-layout)' }
     } else {
-        New-WsSkip 'pins' 'no desired pins declared (Test-WindowsHealth.ps1 -SnapshotPins)'
+        New-WsResult 'pinned-links' 'FAIL' @($pinned | Where-Object {
+                $_ -like '*.lnk' -and -not (Test-Path -LiteralPath ([Environment]::ExpandEnvironmentVariables($_))) }) `
+            'Pinned shortcut file no longer exists'
+        $desired = @(Get-WsConfigValue (Get-WsConfig 'startmenu' 'desired-pins.json') 'pins' @())
+        if ($desired.Count) {
+            $pinDiff = @(Compare-Object $desired $pinned | ForEach-Object {
+                    "$(if ($_.SideIndicator -eq '<=') { 'missing' } else { 'extra' }): $($_.InputObject)" })
+            New-WsResult 'pins' 'FAIL' $pinDiff 'Pinned set differs from desired-pins.json (Start drops pins silently)'
+        } else {
+            New-WsSkip 'pins' 'no desired pins declared (Test-WindowsHealth.ps1 -SnapshotPins)'
+        }
     }
 
     # uncategorized / thin / duplicates (WARN)

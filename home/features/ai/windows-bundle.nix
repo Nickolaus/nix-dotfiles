@@ -5,8 +5,10 @@
 #
 # Nothing here is written to this host. The bundle is a plain directory of real files (no
 # symlinks, no store paths) that flake/windows-ai-bundle.nix exposes as
-# `packages.<system>.windows-ai-bundle-<host>`, scripts/windows-apply.sh delivers to Windows,
-# and modules/windows/ai deploys there as owned files. Layout:
+# `packages.<system>.windows-ai-bundle-<host>`, scripts/windows-apply.sh delivers to Windows
+# (and, on a host with windowsSetup.applyOnSwitch, the switch itself:
+# home/features/windows/apply-on-switch.nix), and modules/windows/ai deploys there as owned
+# files. Layout:
 #
 #   home/<path>            files and directories deployed under %USERPROFILE%, same layout the
 #                          clients read: .claude/CLAUDE.md, .claude/skills/<name>/,
@@ -138,10 +140,12 @@ let
   allRoots = lib.concatMap rootsFor targets;
   rootPaths = map (entry: entry.root) allRoots;
 
+  repoRev = flake.shortRev or flake.dirtyShortRev or "unknown";
+
+  # Without repoRev: that is added by `bundle` only (see there).
   manifest = {
     schemaVersion = 1;
     host = osConfig.networking.hostName;
-    repoRev = flake.shortRev or flake.dirtyShortRev or "unknown";
     inputs = lib.mapAttrs (_: input: input.shortRev or "unknown") aiSources.skills;
     targets = lib.genAttrs targets (target: {
       roots = map (entry: entry.root) (rootsFor target);
@@ -157,7 +161,14 @@ let
     (lib.mapAttrs (name: server: pkgs.writeText "claude-mcp-${name}.json" (builtins.toJSON (renderClaudeServer name server)))
       (serversFor "claude"));
 
-  bundle = pkgs.runCommand "windows-ai-bundle-${osConfig.networking.hostName}" { } (''
+  # Two derivations, so the revision label does not make every commit a new bundle:
+  # - bundleContent: every file, with a manifest.json without `repoRev`. A commit that
+  #   changes nothing deployed keeps its store path; an update of the tools that build it does
+  #   not, so home/features/windows/apply-on-switch.nix keys its switch-time run on its files.
+  # - bundle: a copy of bundleContent whose manifest.json adds `repoRev` (the `ai-bundle-stale`
+  #   check compares it with install.json). This is what is delivered to Windows.
+  # Both run the scan, so neither can exist unscanned.
+  bundleContent = pkgs.runCommand "windows-ai-bundle-content-${osConfig.networking.hostName}" { } (''
     set -euo pipefail
     mkdir -p "$out/home" "$out/claude/mcp"
     cp ${pkgs.writeText "windows-ai-bundle-manifest.json" (builtins.toJSON manifest)} "$out/manifest.json"
@@ -178,6 +189,15 @@ let
     claudeMcpFiles)
   + ''
 
+    chmod -R u+w,a+rX "$out"
+  '' + scanScript);
+
+  bundle = pkgs.runCommand "windows-ai-bundle-${osConfig.networking.hostName}" { } (''
+    set -euo pipefail
+    mkdir -p "$out"
+    cp -r ${bundleContent}/. "$out/"
+    chmod -R u+w "$out"
+    cp ${pkgs.writeText "windows-ai-bundle-manifest.json" (builtins.toJSON (manifest // { inherit repoRev; }))} "$out/manifest.json"
     chmod -R u+w,a+rX "$out"
   '' + scanScript);
 
@@ -263,8 +283,23 @@ in
     default = if enabled then bundle else null;
     defaultText = lib.literalMD "the bundle derivation when `aiAgents.windows.enable` is set on the system, else null";
     description = ''
-      The native Windows AI bundle of this host (see the header of this file). Exposed by
-      flake/windows-ai-bundle.nix; never part of the Home Manager generation itself.
+      The native Windows AI bundle of this host (see the header of this file), with the
+      repository revision in its manifest. Exposed by flake/windows-ai-bundle.nix; part of the
+      Home Manager generation only on a host with windowsSetup.applyOnSwitch, whose activation
+      step delivers it (home/features/windows/apply-on-switch.nix).
+    '';
+  };
+
+  options.aiAgentsWindows.bundleContent = mkOption {
+    type = types.nullOr types.package;
+    internal = true;
+    readOnly = true;
+    default = if enabled then bundleContent else null;
+    defaultText = lib.literalMD "the revision-free bundle content when `aiAgents.windows.enable` is set on the system, else null";
+    description = ''
+      The same files as aiAgentsWindows.bundle without the repository revision in manifest.json,
+      so a commit that changes nothing deployed keeps it. Its files are hashed as a change key;
+      never delivered.
     '';
   };
 

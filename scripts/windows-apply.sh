@@ -12,6 +12,10 @@ host this WSL distro runs on, register its scheduled health check, and apply the
 When the flake has windows-ai-bundle-<host> (aiAgents.windows.enable), it is built here and
 installed too (Claude Code and Codex files in the Windows profile).
 
+On a host with windowsSetup.applyOnSwitch (bender), `nixos-rebuild switch` updates an existing
+install by itself; this script is still needed for the first install, the first AI deployment,
+untracked files, and to retry without a new commit.
+
 Options:
   --check           Only run the health check from this working tree (no install, no system
                     changes; writes reports\check.json in the state folder)
@@ -57,6 +61,14 @@ if ! command -v wslpath >/dev/null 2>&1 || ! command -v powershell.exe >/dev/nul
     exit 1
 fi
 
+# A WSL session started from PowerShell 7 hands PowerShell 7's PSModulePath to every interop call,
+# and Windows PowerShell 5.1 then has no Get-FileHash (observed). An empty PSModulePath shared
+# through WSLENV makes 5.1 use its own default path, as the switch-time run does
+# (home/features/windows/apply-on-switch.nix; WSLENV:
+# https://learn.microsoft.com/en-us/windows/wsl/filesystems#share-environment-variables-between-windows-and-wsl-with-wslenv).
+export PSModulePath=
+export WSLENV="PSModulePath${WSLENV:+:$WSLENV}"
+
 if [[ "$check" == true && ${#install_args[@]} -gt 0 ]]; then
     echo "error: --check cannot be combined with install options" >&2
     exit 2
@@ -93,6 +105,10 @@ if [[ "$check" == true ]]; then
         -HostName "$host" \
         "${ai_args[@]}"
 fi
+
+# This replaces what the last switch installed, so the switch must not take its own marker for the
+# state of Windows (home/lib/windows-apply-step.nix): the next new generation runs again.
+rm -f -- "$HOME/.cache/nix-dotfiles/activation/windows-apply"
 
 rev=$(git rev-parse --short HEAD)
 if [[ -n "$(git status --porcelain)" ]]; then
