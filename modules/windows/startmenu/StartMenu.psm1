@@ -83,10 +83,13 @@ function Get-SmPinnedList {
     # a hung StartMenuExperienceHost it never returned and held every caller (observed). So it runs
     # in a Windows PowerShell child process that is killed after $script:StartLayoutTimeoutSec.
     $tmp = Join-Path $env:TEMP ("smpins-{0}-{1}.json" -f $PID, [guid]::NewGuid().ToString('N'))
-    $code = "& { $script:StartLayoutCommand } '$($tmp -replace "'", "''")'"
+    # The child reports its own error as plain text: with a redirected stderr Windows PowerShell
+    # writes errors and progress records as CLIXML, also with -OutputFormat Text (observed). Stop
+    # also catches the non-terminating "Element not found", which otherwise ends with exit code 0.
+    $code = "`$ErrorActionPreference = 'Stop'; `$ProgressPreference = 'SilentlyContinue'; try { & { $script:StartLayoutCommand } '$($tmp -replace "'", "''")' } " +
+        'catch { [Console]::Error.WriteLine($_.Exception.Message); exit 1 }'
     $psi = New-Object System.Diagnostics.ProcessStartInfo
     $psi.FileName = Join-Path $env:WINDIR 'System32\WindowsPowerShell\v1.0\powershell.exe'
-    # Text: with -EncodedCommand and a redirected stderr, errors are written as CLIXML otherwise.
     $psi.Arguments = '-NoProfile -NonInteractive -OutputFormat Text -EncodedCommand ' + [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($code))
     $psi.UseShellExecute = $false
     # Windows PowerShell 5.1 must use its own module path, not the one of a PowerShell 7 caller.
@@ -260,6 +263,13 @@ function Get-StartMenuHealth([switch]$Fix) {
     $allowOther = @(Get-WsConfigValue $health 'allowOther' @())
     $allowDup = @(Get-WsConfigValue $health 'allowDuplicates' @())
 
+    # The pins are read once, before the categories fix: that fix restarts StartMenuExperienceHost,
+    # and an export in the following seconds fails with "Element not found" (observed). A category
+    # change does not change the pins.
+    $pinned = @()
+    $pinError = $null
+    try { $pinned = @(Get-SmPinnedList) } catch { $pinError = $_.Exception.Message }
+
     # categories (FAIL, fixable)
     if ($null -eq (Get-WsConfig 'startmenu' 'category-rules.json')) {
         New-WsSkip 'categories' 'no category-rules.json for this host'
@@ -276,11 +286,8 @@ function Get-StartMenuHealth([switch]$Fix) {
         New-WsResult 'stale-rules' 'WARN' @(Get-SmUnmatchedRules) 'Category rule matches no installed app'
     }
 
-    # start-layout (FAIL): the pins are read once. Without them no junk shortcut can be moved (it
-    # might be pinned, and moving it breaks the pin) and no pin can be checked, so those are skipped.
-    $pinned = @()
-    $pinError = $null
-    try { $pinned = @(Get-SmPinnedList) } catch { $pinError = $_.Exception.Message }
+    # start-layout (FAIL): without the pins no junk shortcut can be moved (it might be pinned, and
+    # moving it breaks the pin) and no pin can be checked, so those are skipped.
     New-WsResult 'start-layout' 'FAIL' @($pinError) 'Start pins could not be read (junk and pin checks skipped)'
     if ($pinError) {
         foreach ($c in 'junk', 'junk-admin', 'junk-pinned') { New-WsSkip $c 'Start pins unreadable (see start-layout)' }
