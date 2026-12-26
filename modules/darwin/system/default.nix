@@ -67,4 +67,21 @@
     "com.apple.ImageCapture".disableHotPlug = true;
     "com.apple.commerce".AutoUpdate = true;
   };
+
+  # Kiri (cask in modules/darwin/brew) runs linux/amd64 containers and the
+  # RUN steps of `docker build --platform linux/amd64` through Rosetta: it
+  # shares the host's Linux Rosetta runtime into its VM and registers it as the
+  # amd64 binfmt handler at every VM boot. macOS ships without Rosetta, and
+  # without it Kiri has no amd64 support at all. extraActivation runs before the
+  # Homebrew step, so Rosetta is in place before Kiri first starts. The check
+  # tests the exact file Kiri shares, so the step is a no-op once Rosetta is
+  # installed. Apple ships no uninstaller for Rosetta: removing this step leaves
+  # it installed. A failed install (offline) warns and does not abort the switch.
+  system.activationScripts.extraActivation.text = ''
+    if [ ! -x /Library/Apple/usr/libexec/oah/RosettaLinux/rosetta ]; then
+      echo >&2 "Installing Rosetta for Kiri's linux/amd64 support..."
+      /usr/sbin/softwareupdate --install-rosetta --agree-to-license \
+        || echo >&2 "warning: Rosetta install failed; Kiri cannot run linux/amd64 images until it succeeds"
+    fi
+  '';
 }
