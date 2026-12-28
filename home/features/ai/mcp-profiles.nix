@@ -138,8 +138,9 @@ let
         ${mkProfileManifest profileName profile} ${lib.escapeShellArg profileName}
     '';
 
-  narrowedServers = [ "serena" "chrome-devtools" "puppeteer" "atlassian" "openaiDeveloperDocs" "memory" ];
-  repoScopedOnlyServers = [ "codebase-memory" ];
+  profileOnlyServers = builtins.attrNames (lib.filterAttrs
+    (_: server: server.enabled && server.targets == [ ])
+    (if aiCfg != null then aiCfg.mcpServers else { }));
 
   # Codex (`[mcp_servers.<name>]` dict-of-tables) and Vibe (`[[mcp_servers]]`
   # array-of-tables keyed by a `name` field) use different TOML shapes for the
@@ -285,11 +286,7 @@ in
         '') profileNames}
         echo "Not natively registered for any client by default (aiAgents.mcpServers"
         echo "targets = [ ]) -- reachable only via one of the profiles above:"
-        echo "  ${lib.concatStringsSep ", " narrowedServers}"
-        echo
-        echo "Repo-scoped only (declared in aiAgents, but not native/profile-loaded):"
-        echo "  ${lib.concatStringsSep ", " repoScopedOnlyServers}"
-        echo "  Register these in project-native MCP config with scoped per-repo state."
+        echo "  ${lib.concatStringsSep ", " profileOnlyServers}"
         echo
         echo "Reference a profile's binary from a repo's own project-native MCP config to"
         echo "opt in -- run 'mcp-profile-onboard <profile> [repo-dir]' to do this without"
