@@ -161,7 +161,7 @@ let
     Ticket-driven work:
     - Fetch ticket body first.
     - If Jira/Atlassian returns app-shell HTML, login pages, or opaque connector output twice, ask for pasted ticket text.
-    - If Atlassian MCP tools are absent, say Codex needs direct Atlassian HTTP MCP plus OAuth: `mcp-profile-onboard atlassian <repo>`, then `codex mcp login atlassian`, then a new Codex session.
+    - If Atlassian MCP tools are absent, say the client needs a direct Atlassian HTTP MCP entry plus OAuth: `mcp-profile-onboard atlassian <repo>`, then log in (Codex: `codex mcp login atlassian`; Claude Code: `/mcp`; Cursor: its MCP settings), then a new session.
   '';
 
   codebaseMemoryAutoSrc = ../../.agents/skills/codebase-memory-auto;

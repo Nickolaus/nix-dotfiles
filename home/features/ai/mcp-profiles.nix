@@ -41,13 +41,18 @@ let
   mkProfileManifest = profileName: profile:
     mkServerManifest profileName profile.servers;
 
-  # Codex handles OAuth for HTTP MCP servers natively. Do not hide those behind
-  # the FastMCP stdio profile proxy, or `codex mcp login <name>` has no real
-  # remote HTTP server to authenticate. Profile onboarding still uses the proxy
-  # for Cursor/Vibe and for non-OAuth stdio aggregations.
+  # Codex, Claude Code and Cursor handle OAuth for HTTP MCP servers natively. Do not
+  # hide those behind the FastMCP stdio profile proxy: it has no login of its own, so
+  # the server answers 401, the proxy skips it, and `codex mcp login <name>` has no real
+  # remote HTTP server to authenticate. Onboarding writes these servers as direct HTTP
+  # entries for those three clients and skips Vibe, OpenCode and Pi, whose login for
+  # them is not verified here. Every other profile goes through the proxy.
+  # https://github.com/PrefectHQ/fastmcp/blob/v4.2.11/docs/servers/providers/proxy.mdx#connection-semantics
+  # https://code.claude.com/docs/en/mcp
+  # https://docs.cursor.com/advanced/model-context-protocol
   # Guarded like `profiles` above: standalone Home Manager has no `osConfig`,
   # so `aiCfg` is null and there are no host-level MCP servers to point at.
-  codexDirectProfileServers = optionalAttrs (aiCfg != null) {
+  directProfileServers = optionalAttrs (aiCfg != null) {
     atlassian = {
       atlassian = {
         url = aiCfg.mcpServers.atlassian.url;
@@ -55,11 +60,11 @@ let
     };
   };
 
-  codexDirectProfileCase = lib.concatStringsSep "\n" (map
+  directProfileCase = lib.concatStringsSep "\n" (map
     (profileName: ''
-      ${profileName}) codex_direct_json=${lib.escapeShellArg (builtins.toJSON codexDirectProfileServers.${profileName})} ;;
+      ${profileName}) direct_json=${lib.escapeShellArg (builtins.toJSON directProfileServers.${profileName})} ;;
     '')
-    (builtins.attrNames codexDirectProfileServers));
+    (builtins.attrNames directProfileServers));
 
   # One shared script for every profile: reads the pre-resolved, build-time
   # manifest named by argv[1], resolves inheritEnv/bearerTokenEnvVar from its
@@ -294,10 +299,11 @@ in
         echo '  .opencode/opencode.json: { "mcp": { "servers": { "mcp-profile-nix-dotfiles": { "type": "local", "command": ["mcp-profile-nix-dotfiles"] } } } }'
         echo '  .pi/mcp.json: { "mcpServers": { "mcp-profile-nix-dotfiles": { "command": "mcp-profile-nix-dotfiles" } } }'
         echo
-        echo "Codex OAuth note: profiles that contain OAuth HTTP servers are written as"
-        echo "direct Codex HTTP MCP entries instead of stdio profile proxies. Example:"
+        echo "OAuth note: the profile proxy cannot log in to an OAuth HTTP server, so onboarding"
+        echo "writes direct HTTP entries for Codex, Claude Code and Cursor, and skips Vibe,"
+        echo "OpenCode and Pi. Example:"
         echo "  mcp-profile-onboard atlassian <repo>"
-        echo "  codex mcp login atlassian"
+        echo "  codex mcp login atlassian   # Claude Code: /mcp, Cursor: MCP settings"
       '')
 
       # Wires a profile into a target repo's own project-native MCP config
@@ -381,9 +387,9 @@ in
         cd "$root"
 
         entry_name="$binary"
-        codex_direct_json='{}'
+        direct_json='{}'
         case "$profile" in
-          ${codexDirectProfileCase}
+          ${directProfileCase}
         esac
 
         echo "==> Onboarding '$profile' ($binary) into $root -- kept private to this clone,"
@@ -397,27 +403,52 @@ in
           echo
         elif command -v claude >/dev/null 2>&1; then
           echo "-- Claude Code (local scope: private, ~/.claude.json, zero repo footprint) --"
-          claude_err="$(mktemp)"
-          claude_status=0
-          if ${pkgs.coreutils}/bin/timeout 15s \
-            claude mcp add --transport stdio "$entry_name" -- "$binary" \
-            >"$claude_err" 2>&1 < /dev/null; then
-            echo "   added"
-          else
-            claude_status=$?
-          fi
+          # Returns non-zero unless the entry is registered afterwards.
+          claude_add() {
+            local claude_err claude_status=0
+            claude_err="$(mktemp)"
+            ${pkgs.coreutils}/bin/timeout 15s claude mcp add "$@" \
+              >"$claude_err" 2>&1 < /dev/null || claude_status=$?
 
-          if [ "$claude_status" -eq 124 ]; then
-            echo "   warning: 'claude mcp add' timed out after 15s; rerun this repo manually or use --skip-claude in batch mode" >&2
-          elif [ "$claude_status" -ne 0 ] && grep -qi "already exists" "$claude_err"; then
-            echo "   already registered"
-          elif [ "$claude_status" -ne 0 ]; then
-            echo "   warning: 'claude mcp add' failed:" >&2
-            cat "$claude_err" >&2
+            if [ "$claude_status" -eq 0 ]; then
+              echo "   added"
+            elif [ "$claude_status" -eq 124 ]; then
+              echo "   warning: 'claude mcp add' timed out after 15s; rerun this repo manually or use --skip-claude in batch mode" >&2
+            elif grep -qi "already exists" "$claude_err"; then
+              echo "   already registered"
+              claude_status=0
+            else
+              echo "   warning: 'claude mcp add' failed:" >&2
+              cat "$claude_err" >&2
+            fi
+            rm -f "$claude_err"
+            return "$claude_status"
+          }
+
+          if [ "$direct_json" = '{}' ]; then
+            claude_add --transport stdio "$entry_name" -- "$binary" || true
           else
-            :
+            claude_direct_ok=1
+            while IFS=$'\t' read -r server_name server_url; do
+              echo "   $server_name (direct HTTP)"
+              claude_add --transport http "$server_name" "$server_url" || claude_direct_ok=0
+            done < <(${pkgs.jq}/bin/jq -r 'to_entries[] | [.key, .value.url] | @tsv' <<< "$direct_json")
+
+            # The proxy entry cannot log in to these servers. Drop it once its direct
+            # replacement is registered.
+            if [ "$claude_direct_ok" -eq 1 ]; then
+              claude_err="$(mktemp)"
+              if ${pkgs.coreutils}/bin/timeout 15s claude mcp remove --scope local "$entry_name" \
+                >"$claude_err" 2>&1 < /dev/null; then
+                echo "   removed the $entry_name proxy entry"
+              elif ! grep -qiE "no mcp server (named|found)" "$claude_err"; then
+                echo "   warning: could not remove the $entry_name proxy entry:" >&2
+                cat "$claude_err" >&2
+              fi
+              rm -f "$claude_err"
+            fi
+            echo "   Run /mcp in Claude Code from this repo to log in."
           fi
-          rm -f "$claude_err"
           echo
         fi
 
@@ -438,51 +469,18 @@ in
           fi
         }
 
-        echo "-- Cursor --"
-        if keep_private ".cursor/mcp.json"; then
-          mkdir -p .cursor
-          [ -f .cursor/mcp.json ] || echo '{}' > .cursor/mcp.json
-          tmp="$(mktemp)"
-          ${pkgs.jq}/bin/jq --arg key "$entry_name" --arg cmd "$binary" \
-            '.mcpServers[$key] = {"command": $cmd}' .cursor/mcp.json > "$tmp" && mv "$tmp" .cursor/mcp.json
-        else
-          failed=1
-        fi
-        echo
-
-        echo "-- Codex --"
-        if keep_private ".codex/config.toml"; then
-          mkdir -p .codex
-          ${onboardPython}/bin/python3 ${onboardCodexScript} .codex/config.toml "$entry_name" "$binary" "$codex_direct_json"
-          if [ "$codex_direct_json" != '{}' ]; then
-            echo "   Codex uses direct HTTP MCP entries for this profile so native OAuth works."
-            echo "   Run 'codex mcp login atlassian' from this repo, then start a new Codex session."
-          fi
-        else
-          failed=1
-        fi
-        echo
-
-        echo "-- Vibe --"
-        if keep_private ".vibe/config.toml"; then
-          mkdir -p .vibe
-          ${onboardPython}/bin/python3 ${onboardVibeScript} .vibe/config.toml "$entry_name" "$binary"
-        else
-          failed=1
-        fi
-        echo
-
-        # Shared by the two JSON project configs below (OpenCode, pi): create-if-missing,
-        # refuse a file that is not plain JSON, then set one entry with jq and replace
-        # atomically. Like keep_private, it says what it did instead of failing the run.
+        # Shared by the JSON project configs below (Cursor, OpenCode, pi): refuse a file
+        # that is not plain JSON, then set the entry with jq and replace atomically. Extra
+        # arguments go to jq. Like keep_private, it says what it did instead of failing the run.
         set_json_entry() {
           local file="$1" filter="$2" tmp
+          shift 2
           if ! ${pkgs.jq}/bin/jq empty "$file" >/dev/null 2>&1; then
             echo "   $file is not plain JSON (comments are not accepted here); add the entry by hand." >&2
             return 1
           fi
           tmp="$(mktemp)"
-          if ${pkgs.jq}/bin/jq --arg key "$entry_name" --arg cmd "$binary" "$filter" "$file" > "$tmp"; then
+          if ${pkgs.jq}/bin/jq --arg key "$entry_name" --arg cmd "$binary" "$@" "$filter" "$file" > "$tmp"; then
             mv "$tmp" "$file"
           else
             rm -f "$tmp"
@@ -491,8 +489,51 @@ in
           fi
         }
 
+        echo "-- Cursor --"
+        if keep_private ".cursor/mcp.json"; then
+          mkdir -p .cursor
+          [ -f .cursor/mcp.json ] || echo '{}' > .cursor/mcp.json
+          if [ "$direct_json" = '{}' ]; then
+            set_json_entry .cursor/mcp.json '.mcpServers[$key] = {"command": $cmd}' || true
+          elif set_json_entry .cursor/mcp.json 'del(.mcpServers[$key]) | .mcpServers += $direct' \
+            --argjson direct "$direct_json"; then
+            echo "   Cursor uses direct HTTP MCP entries for this profile; log in from its MCP settings."
+          fi
+        else
+          failed=1
+        fi
+        echo
+
+        echo "-- Codex --"
+        if keep_private ".codex/config.toml"; then
+          mkdir -p .codex
+          ${onboardPython}/bin/python3 ${onboardCodexScript} .codex/config.toml "$entry_name" "$binary" "$direct_json"
+          if [ "$direct_json" != '{}' ]; then
+            echo "   Codex uses direct HTTP MCP entries for this profile so native OAuth works."
+            echo "   Run 'codex mcp login atlassian' from this repo, then start a new Codex session."
+          fi
+        else
+          failed=1
+        fi
+        echo
+
+        proxy_cannot_login="skipped: '$profile' needs an OAuth login, which the profile proxy cannot do"
+
+        echo "-- Vibe --"
+        if [ "$direct_json" != '{}' ]; then
+          echo "   $proxy_cannot_login"
+        elif keep_private ".vibe/config.toml"; then
+          mkdir -p .vibe
+          ${onboardPython}/bin/python3 ${onboardVibeScript} .vibe/config.toml "$entry_name" "$binary"
+        else
+          failed=1
+        fi
+        echo
+
         echo "-- OpenCode --"
-        if keep_private ".opencode/opencode.json"; then
+        if [ "$direct_json" != '{}' ]; then
+          echo "   $proxy_cannot_login"
+        elif keep_private ".opencode/opencode.json"; then
           if ! command -v opencode >/dev/null 2>&1; then
             echo "   skipped: opencode is not on PATH"
           else
@@ -518,7 +559,9 @@ in
         echo
 
         echo "-- Pi --"
-        if keep_private ".pi/mcp.json"; then
+        if [ "$direct_json" != '{}' ]; then
+          echo "   $proxy_cannot_login"
+        elif keep_private ".pi/mcp.json"; then
           mkdir -p .pi
           [ -f .pi/mcp.json ] || echo '{}' > .pi/mcp.json
           if set_json_entry .pi/mcp.json '.mcpServers[$key] = {"command": $cmd}'; then
@@ -637,9 +680,9 @@ in
 
         binary="mcp-profile-$profile"
         entry_name="$binary"
-        codex_direct_json='{}'
+        direct_json='{}'
         case "$profile" in
-          ${codexDirectProfileCase}
+          ${directProfileCase}
         esac
 
         cd "$repo_dir"
@@ -656,7 +699,7 @@ in
           tracked_mode="tracked"
         fi
 
-        status="$(${onboardPython}/bin/python3 ${offboardCodexScript} "$config_path" "$entry_name" "$tracked_mode" "$codex_direct_json")"
+        status="$(${onboardPython}/bin/python3 ${offboardCodexScript} "$config_path" "$entry_name" "$tracked_mode" "$direct_json")"
 
         case "$status" in
           missing)
