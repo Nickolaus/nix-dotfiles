@@ -80,9 +80,13 @@ let
   # instead caches one backend client per incoming client session and reuses
   # it for every tool call in that session, tearing it down only when the
   # session ends.
+  #
+  # Tool names and this session handling both come from FastMCP, and client
+  # allow/deny rules match on the tool names, so the version is pinned in
+  # hosts/shared/ai-agents-lib.nix like every other MCP package.
   gatewayScript = pkgs.writeText "mcp-profile-gateway.py" ''
     # /// script
-    # dependencies = ["fastmcp"]
+    # dependencies = ["fastmcp==${aiAgentsLib.mcpPackageVersions.pypi.fastmcp}"]
     # ///
     import json
     import os
