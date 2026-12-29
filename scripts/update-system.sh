@@ -334,6 +334,14 @@ update_configuration() {
         exit 1
     fi
 
+    log_info "Re-locking the MCP profile gateway's Python dependencies..."
+    if ./scripts/lock-mcp-gateway.sh --upgrade; then
+        log_success "MCP profile gateway lock updated successfully"
+    else
+        log_error "Failed to re-lock the MCP profile gateway"
+        exit 1
+    fi
+
     log_info "Skill source pin report:"
     if ! wait "$pin_pid"; then
         log_warning "Skill pin check failed; continuing"

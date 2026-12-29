@@ -328,6 +328,16 @@ let
         description = "Environment variable containing a bearer token for HTTP MCP servers that require bearer-token authentication.";
       };
 
+      oauth = mkOption {
+        type = types.bool;
+        default = false;
+        description = ''
+          HTTP server that needs an interactive OAuth login. The FastMCP profile proxy has no
+          login of its own, so mcp-profile-onboard writes a profile of such servers as direct
+          HTTP entries for Codex, Claude Code and Cursor, and builds no proxy binary for it.
+        '';
+      };
+
       inheritEnv = mkOption {
         type = types.listOf types.str;
         default = [ ];
@@ -560,6 +570,7 @@ in
         atlassian = {
           type = "http";
           url = "https://mcp.atlassian.com/v1/mcp/authv2";
+          oauth = true;
           targets = [ ];
         };
         codebase-memory = {
@@ -666,7 +677,7 @@ in
         };
         atlassian = {
           servers = [ "atlassian" ];
-          description = "Jira/Confluence-integrated repos -- needs an OAuth login, so use mcp-profile-onboard, which writes direct HTTP entries instead of this proxy.";
+          description = "Jira/Confluence-integrated repos -- needs an OAuth login, so mcp-profile-onboard writes direct HTTP entries and there is no proxy binary.";
         };
         openai-api = {
           servers = [ "openaiDeveloperDocs" ];
@@ -847,6 +858,12 @@ in
         config.aiAgents.mcpServers
       ++ lib.mapAttrsToList
         (name: server: {
+          assertion = !server.oauth || aiAgentsLib.isUrlTransport server;
+          message = "aiAgents.mcpServers.${name}.oauth is only supported for http and sse MCP servers.";
+        })
+        config.aiAgents.mcpServers
+      ++ lib.mapAttrsToList
+        (name: server: {
           assertion = server.type == "stdio" || (!server.isolateWorkingDirectory && server.workingDirectory == null);
           message = "aiAgents.mcpServers.${name}.isolateWorkingDirectory and workingDirectory are only supported for stdio MCP servers.";
         })
@@ -934,6 +951,9 @@ in
             redundant = builtins.filter
               (s: config.aiAgents.mcpServers ? ${s} && isNativeEverywhere config.aiAgents.mcpServers.${s})
               profile.servers;
+            oauthServers = builtins.filter
+              (s: config.aiAgents.mcpServers ? ${s} && config.aiAgents.mcpServers.${s}.oauth)
+              profile.servers;
           in
           [{
             assertion = unknown == [ ];
@@ -948,6 +968,14 @@ in
               message =
                 "aiAgents.mcpProfiles.${profileName}.servers must not list servers that every enabled client already has natively: "
                 + builtins.concatStringsSep ", " redundant;
+            }
+            {
+              # Onboarding replaces the proxy entry of an OAuth profile with direct entries,
+              # so a proxied server in the same profile would have no entry left.
+              assertion = oauthServers == [ ] || oauthServers == profile.servers;
+              message =
+                "aiAgents.mcpProfiles.${profileName}.servers must not mix OAuth servers with proxied servers: "
+                + builtins.concatStringsSep ", " oauthServers;
             }])
         (builtins.attrNames config.aiAgents.mcpProfiles);
   };
