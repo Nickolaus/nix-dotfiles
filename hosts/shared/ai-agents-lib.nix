@@ -111,7 +111,7 @@ rec {
   mcpPackageVersions = {
     npm = {
       # renovate: datasource=npm depName=@upstash/context7-mcp
-      context7 = "4.9.19";
+      context7 = "4.9.21";
       # renovate: datasource=npm depName=chrome-devtools-mcp
       chromeDevtools = "1.17.0";
       # renovate: datasource=npm depName=puppeteer-mcp-server
@@ -123,19 +123,19 @@ rec {
     };
     pypi = {
       # renovate: datasource=pypi depName=crawl4ai versioning=pep440
-      crawl4ai = "0.9.6";
+      crawl4ai = "0.9.7";
       # renovate: datasource=pypi depName=fastmcp versioning=pep440
       fastmcp = "4.2.11";
       # renovate: datasource=pypi depName=mcp-server-fetch versioning=pep440
-      fetch = "2026.12.18";
+      fetch = "2026.12.25";
       # renovate: datasource=pypi depName=headroom-ai versioning=pep440
       headroom = "0.46.0";
       # renovate: datasource=pypi depName=mcp-nixos versioning=pep440
-      nixos = "3.2.0";
+      nixos = "3.2.2";
       # renovate: datasource=pypi depName=pyghidra-mcp versioning=pep440
       pyghidraMcp = "0.3.0";
       # renovate: datasource=pypi depName=mcp-server-time versioning=pep440
-      time = "2026.12.18";
+      time = "2026.12.25";
     };
   };
 
