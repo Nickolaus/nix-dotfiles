@@ -125,7 +125,7 @@ rec {
       # renovate: datasource=pypi depName=crawl4ai versioning=pep440
       crawl4ai = "0.9.7";
       # renovate: datasource=pypi depName=fastmcp versioning=pep440
-      fastmcp = "4.2.11";
+      fastmcp = "4.2.12";
       # renovate: datasource=pypi depName=mcp-server-fetch versioning=pep440
       fetch = "2026.12.25";
       # renovate: datasource=pypi depName=headroom-ai versioning=pep440
