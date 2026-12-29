@@ -26,16 +26,13 @@
       flake = false;
     };
 
-    # No upstream tags/releases as of pinning; pinned by commit instead so
-    # `nix flake update` cannot move it silently.
     gstack = {
-      url = "github:garrytan/gstack/c580561e8a5ac08e6cbdd52c7a0ce521ab6310a5";
+      url = "github:garrytan/gstack/v1.115.0.0";
       flake = false;
     };
 
-    # No upstream tags/releases as of pinning; pinned by commit instead.
     i-have-adhd = {
-      url = "github:ayghri/i-have-adhd/1ecea1993b7fce257ffbd686c070948b5e07eda6";
+      url = "github:ayghri/i-have-adhd/v0.5.0";
       flake = false;
     };
 
@@ -47,14 +44,14 @@
 
     # No upstream tags; releases are per-commit manifest bumps, so pin by commit.
     diagram-design = {
-      url = "github:cathrynlavery/diagram-design/6a7f19fcc132b39b126bea90167679b46b14bcc4";
+      url = "github:cathrynlavery/diagram-design/987b52658a9dd4f1677a9fdd44c26c41d259bda4";
       flake = false;
     };
 
     # The user's own skills. No upstream tags; pinned by commit, which its
     # ADR 0004 names as the update unit.
     nickolaus-skills = {
-      url = "github:Nickolaus/skills/c18129935aa3936023f9580a13b3abfa60cebc7b";
+      url = "github:Nickolaus/skills/06e732dd07c0e63c76104d6854e823e318c433d7";
       flake = false;
     };
 
