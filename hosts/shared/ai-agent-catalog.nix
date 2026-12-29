@@ -139,7 +139,6 @@ let
   browserQaLabReferences = {
     "references/BROWSER.md" = builtins.readFile (gstackSrc + "/BROWSER.md");
     "references/browse/SKILL.md" = builtins.readFile (gstackSrc + "/browse/SKILL.md");
-    "references/qa-only/SKILL.md" = builtins.readFile (gstackSrc + "/qa-only/SKILL.md");
   };
 
   graphifyAutoSkill = ''

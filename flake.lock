@@ -39,17 +39,17 @@
     "diagram-design": {
       "flake": false,
       "locked": {
-        "lastModified": 1794194210,
-        "narHash": "sha256-3VwY5pq0H4cVx5rGxb8N/h5YtFZeU9FhNZonAATXCkA=",
+        "lastModified": 1798313348,
+        "narHash": "sha256-5qOpmZ+tnrDzDPMrbtYDFVMCpaithdsUJeuchJpD8Cg=",
         "owner": "cathrynlavery",
         "repo": "diagram-design",
-        "rev": "6a7f19fcc132b39b126bea90167679b46b14bcc4",
+        "rev": "987b52658a9dd4f1677a9fdd44c26c41d259bda4",
         "type": "github"
       },
       "original": {
         "owner": "cathrynlavery",
         "repo": "diagram-design",
-        "rev": "6a7f19fcc132b39b126bea90167679b46b14bcc4",
+        "rev": "987b52658a9dd4f1677a9fdd44c26c41d259bda4",
         "type": "github"
       }
     },
@@ -110,17 +110,17 @@
     "gstack": {
       "flake": false,
       "locked": {
-        "lastModified": 1792478413,
-        "narHash": "sha256-+9dAHN+w59PGuCjY9eBVdwygOA0TWHjSpLNqXHDjTPo=",
+        "lastModified": 1798198424,
+        "narHash": "sha256-dNzR+R5nBVQSI3Rc7Y5yGoTOoKHeXtS7CJWzwimzyGk=",
         "owner": "garrytan",
         "repo": "gstack",
-        "rev": "c580561e8a5ac08e6cbdd52c7a0ce521ab6310a5",
+        "rev": "5e799b65190b66681baa41d6810e049fb21b4ea0",
         "type": "github"
       },
       "original": {
         "owner": "garrytan",
+        "ref": "v1.115.0.0",
         "repo": "gstack",
-        "rev": "c580561e8a5ac08e6cbdd52c7a0ce521ab6310a5",
         "type": "github"
       }
     },
@@ -168,17 +168,17 @@
     "i-have-adhd": {
       "flake": false,
       "locked": {
-        "lastModified": 1791734634,
-        "narHash": "sha256-GTqrnZxQvzo/ogAuUrffkOaMK1BYm/4rAZsnfmDt7DU=",
+        "lastModified": 1796533499,
+        "narHash": "sha256-ptb/D+74lo0JKse+QCCSVxWzhlqYbqY71lbrulchvNM=",
         "owner": "ayghri",
         "repo": "i-have-adhd",
-        "rev": "1ecea1993b7fce257ffbd686c070948b5e07eda6",
+        "rev": "8347fdd7968f65f25748708f3baa59626b42dce5",
         "type": "github"
       },
       "original": {
         "owner": "ayghri",
+        "ref": "v0.5.0",
         "repo": "i-have-adhd",
-        "rev": "1ecea1993b7fce257ffbd686c070948b5e07eda6",
         "type": "github"
       }
     },
@@ -238,17 +238,17 @@
     "nickolaus-skills": {
       "flake": false,
       "locked": {
-        "lastModified": 1797764264,
-        "narHash": "sha256-f6T/X28agEJFCZ8pZ50xxw7K3h5nsvKDVcG0QrDu63Y=",
+        "lastModified": 1798289120,
+        "narHash": "sha256-U/krcYBipD8sT6NHV23NaNX09IGiufn9H/Kgwp6FiCw=",
         "owner": "Nickolaus",
         "repo": "skills",
-        "rev": "c18129935aa3936023f9580a13b3abfa60cebc7b",
+        "rev": "06e732dd07c0e63c76104d6854e823e318c433d7",
         "type": "github"
       },
       "original": {
         "owner": "Nickolaus",
         "repo": "skills",
-        "rev": "c18129935aa3936023f9580a13b3abfa60cebc7b",
+        "rev": "06e732dd07c0e63c76104d6854e823e318c433d7",
         "type": "github"
       }
     },

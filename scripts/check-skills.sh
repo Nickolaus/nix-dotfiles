@@ -146,24 +146,28 @@ SCAN_EXCEPTIONS=(
     # shutil.which-resolved, shell=True-free subprocess.run call (with
     # --strict-mcp-config hardening) misread as dangerous code execution.
     "caveman-compress"
-    # 2026-11-10: diagram-design at commit 6a7f19fc. Pin-scoped
+    # 2026-12-27: diagram-design at commit 987b5265 (tag v2.6.286). Pin-scoped
     # (`name@scan source`), so a pin bump changes the store path and fails
-    # the gate again until re-reviewed. Findings: 88 "Hidden Instructions"
-    # are SVG geometry comments in example HTML/references (all 1878 comments
-    # grepped for directives, URLs, secrets: the one hit is the
-    # `source-url: https://example.com` placeholder in the profile frontmatter
-    # example of references/profiles.md); anti-refusal is "NO WARNING" label
-    # text in the journey examples, credential is "access token" in the OAuth
-    # sequence example, prompt leakage is the `return rules` tail of
-    # export_svg.py's CSS/CDATA rule collector; the rogue-agent, excessive-
-    # agency, least-privilege and output-handling hits are reference prose
-    # about snapshots, profile tokens and export trimming; analysis-evasion is
-    # partial reference coverage in SKILL.md. The six scripts import only the
-    # standard library (urllib.parse for unquote/urlparse, no network client),
-    # make no subprocess, eval or exec call, and write only to the output path
-    # their caller passes. Assets reference no host beyond the W3C namespace
-    # URIs and the Google Fonts stylesheet, and carry no inline event handler.
-    "diagram-design@/nix/store/b8lwjsifl3rd7fv87cdczbkch142dsc3-source/skills/diagram-design"
+    # the gate again until re-reviewed. Findings: "Prompt Injection" hits are
+    # SVG geometry comments in example HTML and the `<!--|<!\[CDATA\[` regex
+    # in references/export.md; anti-refusal is "NO WARNING" label text in the
+    # journey examples; privilege escalation is "access token" in the OAuth
+    # sequence example; data exfiltration is the "do not walk the filesystem"
+    # trust-boundary rule in references/import-plantuml.md; the rogue-agent,
+    # excessive-agency, least-privilege and output-handling hits are reference
+    # prose about profile snapshots and export; analysis-evasion is partial
+    # reference coverage in SKILL.md. Data flow, code execution and prompt
+    # leakage are scripts/report_issue.py: list-form `subprocess.run` calls of
+    # `gh auth status`, `gh issue list` and `gh issue create` against the
+    # hard-coded REPO, no shell=True. It only prints a scrubbed draft (paths,
+    # emails, secrets, IPs redacted) unless called with --submit, and SKILL.md
+    # requires explicit user approval before filing each public issue.
+    # scripts/mcp_server.py is a stdio server that loads only its sibling
+    # scripts via importlib; export_png/export_pdf drive local Playwright
+    # (`page.evaluate`). No script opens a network client. Assets reference no
+    # host beyond the W3C/purl namespace URIs, the Google Fonts stylesheet and
+    # two icon-credit links, and make no fetch, XHR, WebSocket or cookie call.
+    "diagram-design@/nix/store/x7ixk3w5kyax72kdf1gyn0ha4vrapsn8-source/skills/diagram-design"
 )
 
 # An entry matches every source of a skill (`name`) or one pinned source
