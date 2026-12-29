@@ -38,6 +38,18 @@ lib.mkIf pkgs.stdenv.hostPlatform.isDarwin (
     home.file.".docker/cli-plugins/docker-buildx".source =
       "${pkgs.docker-buildx}/libexec/docker/cli-plugins/docker-buildx";
 
+    # linux/amd64 needs no setup here: Kiri registers Rosetta as the VM's amd64
+    # binfmt handler at every VM boot (Rosetta itself is installed by
+    # modules/darwin/system), and its `kiri-build` builder hides BuildKit's
+    # bundled QEMU so RUN steps go through that handler. `docker buildx ls`
+    # still lists only linux/arm64 for `kiri-build`: BuildKit probes amd64 by
+    # running a test binary chrooted into an empty directory, and Rosetta
+    # cannot start without /proc/self/exe there. Builds with
+    # `--platform linux/amd64` work regardless. Do not install QEMU binfmt
+    # handlers (tonistiigi/binfmt --install amd64): the kernel uses the newest
+    # matching handler, so QEMU would replace Rosetta for every amd64 container
+    # until the next VM restart.
+
     programs.fish = {
       shellAbbrs = {
         "cstatus" = "docker info";
