@@ -16,21 +16,6 @@ let
 
   transportType = types.enum [ "http" "sse" "stdio" ];
 
-  # Servers that stay natively registered for every client (targets unchanged below):
-  # universal, cheap, no meaningful downside to loading every session. Everything else is
-  # `targets = [ ]` (defined, but not natively pushed to any client) and reachable only by
-  # explicitly opting into one of the `mcpProfiles` below -- see that option's own comment
-  # for why. Every profile that needs the "generally useful anywhere" baseline extends this
-  # list instead of re-declaring it, so the two never drift apart.
-  defaultProfileServers = [
-    "context7"
-    "fetch"
-    "sequential-thinking"
-    "time"
-    "github"
-    "headroom"
-  ];
-
   mcpPackageVersions = aiAgentsLib.mcpPackageVersions;
 
   mkNpxMcpServer = args:
@@ -471,6 +456,11 @@ in
       };
     };
 
+    # Servers that keep the default `targets` are natively registered for every client:
+    # universal, cheap, no meaningful downside to loading every session. Everything else is
+    # `targets = [ ]` (defined, but not natively pushed to any client) and reachable only by
+    # explicitly opting into one of the `mcpProfiles` below -- see that option's own comment
+    # for why.
     mcpServers = mkOption {
       type = types.attrsOf mcpServerType;
       default = {
@@ -625,7 +615,7 @@ in
         # callgraphs) over a local Ghidra install -- not natively registered,
         # reachable via aiAgents.mcpProfiles.reverse-engineering. ~25 tools for
         # a job that only comes up when there is a binary and no source, so it
-        # stays off the default profile. Upstream Ghidra ships no MCP server;
+        # stays an explicit opt-in. Upstream Ghidra ships no MCP server;
         # pyghidra-mcp (Apache-2.0, PyPI) is the headless, stdio-transport
         # bridge, which needs no listening socket and no Ghidra GUI extension
         # installed outside Nix.
@@ -651,7 +641,7 @@ in
         options = {
           servers = mkOption {
             type = types.listOf types.str;
-            description = "Names of aiAgents.mcpServers entries aggregated into this profile.";
+            description = "Names of aiAgents.mcpServers entries aggregated into this profile, without the ones every enabled client already has natively.";
           };
 
           description = mkOption {
@@ -662,37 +652,33 @@ in
         };
       });
       default = {
-        default = {
-          servers = defaultProfileServers;
-          description = "Universal baseline -- mirrors the servers natively registered for all 4 clients.";
-        };
         nix-dotfiles = {
-          servers = defaultProfileServers ++ [ "serena" ];
+          servers = [ "serena" ];
           description = "Editing this repo -- adds Nix-aware LSP code navigation.";
         };
         web = {
-          servers = defaultProfileServers ++ [ "chrome-devtools" "puppeteer" ];
+          servers = [ "chrome-devtools" "puppeteer" ];
           description = "Browser automation / frontend work.";
         };
         web-crawl = {
-          servers = defaultProfileServers ++ [ "crawl4ai" ];
+          servers = [ "crawl4ai" ];
           description = "Explicit Crawl4AI site crawling/extraction; requires local crawl4ai-server.";
         };
         atlassian = {
-          servers = defaultProfileServers ++ [ "atlassian" ];
-          description = "Jira/Confluence-integrated repos.";
+          servers = [ "atlassian" ];
+          description = "Jira/Confluence-integrated repos -- needs an OAuth login, so use mcp-profile-onboard, which writes direct HTTP entries instead of this proxy.";
         };
         openai-api = {
-          servers = defaultProfileServers ++ [ "openaiDeveloperDocs" ];
+          servers = [ "openaiDeveloperDocs" ];
           description = "OpenAI API integration work.";
         };
         scratchpad = {
-          servers = defaultProfileServers ++ [ "memory" ];
+          servers = [ "memory" ];
           description = "Opt-in cross-repo notes -- memory.jsonl is global by upstream design, not per-repo.";
         };
       } // lib.optionalAttrs aiAgentsLib.ghidraSupported {
         reverse-engineering = {
-          servers = defaultProfileServers ++ [ "pyghidra-mcp" ];
+          servers = [ "pyghidra-mcp" ];
           description = "Binary reverse engineering -- headless Ghidra decompile/xref/callgraph tools; needs the ghidra package (ghidra-status).";
         };
       };
@@ -704,14 +690,15 @@ in
         never a persistent or shared process, so member servers keep the
         same per-invocation isolation they already have today (see the MCP
         gateway sharing discussion this option's design is based on).
-        Independent of each server's `targets`/`enabled` fields: those
-        govern direct native registration into the clients above. Profiles
-        are a separate, explicit opt-in for servers that are safe to aggregate
-        through `mcp-profile-*`; repo-scoped-only servers such as
-        `codebase-memory` stay out of both native registration and profiles
-        until a repo supplies project-local MCP config with scoped state. A
-        repo pulls a profile in with one committed stdio entry in its own
-        project-native MCP config (`.mcp.json`,
+        Each server's `targets`/`enabled` fields govern direct native
+        registration into the clients above. Profiles are a separate, explicit
+        opt-in for servers that are safe to aggregate through `mcp-profile-*`.
+        A profile holds only what native registration does not already give
+        every enabled client: a second copy costs context in each session, and
+        its tools carry other names (`mcp__mcp-profile-web__github_*`), which
+        permission rules written for the native ones do not match. A repo pulls
+        a profile in with one committed stdio entry in its own project-native
+        MCP config (`.mcp.json`,
         `.cursor/mcp.json`, `.codex/config.toml`, `.vibe/config.toml`,
         `.opencode/opencode.json`, `.pi/mcp.json`),
         e.g. `{ "command": "mcp-profile-nix-dotfiles" }`.
@@ -938,13 +925,30 @@ in
           let
             profile = config.aiAgents.mcpProfiles.${profileName};
             unknown = builtins.filter (s: !(config.aiAgents.mcpServers ? ${s})) profile.servers;
+            enabledClients = builtins.filter
+              (target: config.aiAgents.enable && config.aiAgents.targets.${target}.enable)
+              aiAgentsLib.clientTargets;
+            isNativeEverywhere = server:
+              server.enabled && enabledClients != [ ]
+              && builtins.all (target: builtins.elem target server.targets) enabledClients;
+            redundant = builtins.filter
+              (s: config.aiAgents.mcpServers ? ${s} && isNativeEverywhere config.aiAgents.mcpServers.${s})
+              profile.servers;
           in
           [{
             assertion = unknown == [ ];
             message =
               "aiAgents.mcpProfiles.${profileName}.servers references unknown aiAgents.mcpServers: "
               + builtins.concatStringsSep ", " unknown;
-          }])
+          }
+            {
+              # A server that only some enabled clients have natively stays allowed: the
+              # profile is how the others reach it.
+              assertion = redundant == [ ];
+              message =
+                "aiAgents.mcpProfiles.${profileName}.servers must not list servers that every enabled client already has natively: "
+                + builtins.concatStringsSep ", " redundant;
+            }])
         (builtins.attrNames config.aiAgents.mcpProfiles);
   };
 }

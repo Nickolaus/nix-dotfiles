@@ -149,13 +149,15 @@ in
         echo "  If ticket fetch still returns login/app-shell HTML, run:"
         echo "    codex mcp login atlassian"
         echo "  Then start a new Codex session."
-      elif [ -f "$git_root/.codex/config.toml" ] && grep -q '^\[mcp_servers\.mcp-profile-atlassian\]' "$git_root/.codex/config.toml"; then
-        echo "  legacy mcp-profile-atlassian stdio entry found."
-        echo "  Codex OAuth needs a direct [mcp_servers.atlassian] HTTP entry instead."
+      elif { [ -f "$git_root/.codex/config.toml" ] && grep -q '^\[mcp_servers\.mcp-profile-atlassian\]' "$git_root/.codex/config.toml"; } \
+        || { [ -f "$git_root/.cursor/mcp.json" ] && grep -q '"mcp-profile-atlassian"' "$git_root/.cursor/mcp.json"; }; then
+        echo "  legacy mcp-profile-atlassian proxy entry found (Codex or Cursor)."
+        echo "  OAuth needs a direct atlassian HTTP entry instead; onboarding replaces it"
+        echo "  for Codex, Claude Code and Cursor."
         echo "  Run:"
         echo "    mcp-profile-onboard atlassian $git_root"
-        echo "    codex mcp login atlassian"
-        echo "  Then start a new Codex session."
+        echo "  Then log in (Codex: codex mcp login atlassian; Claude Code: /mcp;"
+        echo "  Cursor: its MCP settings) and start a new session."
       else
         echo "  Atlassian/Jira MCP not visible. For Jira-ticket repos, run:"
         echo "    mcp-profile-onboard atlassian $git_root"

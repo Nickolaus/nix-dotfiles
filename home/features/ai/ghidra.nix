@@ -53,7 +53,7 @@ let
     - Use Ghidra only for decompiling, disassembling, and cross-referencing
       compiled binaries.
     - `pyghidra-mcp` is not natively registered. Reach it through
-      `mcp-profile-reverse-engineering`; do not add it to the default profile.
+      `mcp-profile-reverse-engineering`; do not register it natively.
     - Never pipe raw `analyzeHeadless` output into a session. Use
       `ghidra-analyze`, then read the log file it names.
     - Ghidra project databases live under `~/.local/share`. Analysis never
