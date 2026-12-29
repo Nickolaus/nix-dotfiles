@@ -78,7 +78,7 @@ let
   # own environment at run time, and proxies the composed server set over
   # stdio via FastMCP -- fastmcp isn't in nixpkgs (same situation as
   # headroom-ai/mcp-server-fetch/mcp-server-time), so `uv run` resolves it
-  # from the PEP 723 header below rather than a Nix-packaged interpreter
+  # from the PEP 723 header of mcp-profile-gateway.py rather than a Nix-packaged interpreter
   # (contrast home/features/ai/vibe.nix's tomlkit script, which uses
   # pkgs.python3.withPackages precisely because tomlkit *is* packaged).
   #
@@ -96,40 +96,19 @@ let
   # Tool names and this session handling both come from FastMCP, and client
   # allow/deny rules match on the tool names, so the version is pinned in
   # hosts/shared/ai-agents-lib.nix like every other MCP package.
-  gatewayScript = pkgs.writeText "mcp-profile-gateway.py" ''
-    # /// script
-    # dependencies = ["fastmcp==${aiAgentsLib.mcpPackageVersions.pypi.fastmcp}"]
-    # ///
-    import json
-    import os
-    import sys
-
-    from fastmcp.server.providers.proxy import FastMCPProxy, StatefulProxyClient
-
-    manifest_path, profile_name = sys.argv[1], sys.argv[2]
-
-    with open(manifest_path) as f:
-        config = json.load(f)
-
-    for entry in config.get("mcpServers", {}).values():
-        inherit_env = entry.pop("inheritEnv", [])
-        bearer_var = entry.pop("bearerTokenEnvVar", None)
-
-        if inherit_env:
-            env = dict(entry.get("env") or {})
-            for var in inherit_env:
-                if var in os.environ:
-                    env[var] = os.environ[var]
-            entry["env"] = env
-
-        if bearer_var:
-            headers = dict(entry.get("headers") or {})
-            headers["Authorization"] = "Bearer " + os.environ.get(bearer_var, "")
-            entry["headers"] = headers
-
-    client = StatefulProxyClient(config)
-    FastMCPProxy(client_factory=client.new_stateful, name=profile_name).run()
+  # The lock next to the script pins every transitive dependency by hash; `uv run --locked`
+  # refuses to run when it no longer matches the script's fastmcp pin. Re-lock with
+  # scripts/lock-mcp-gateway.sh (update-system.sh does it after bumping the pins).
+  # https://docs.astral.sh/uv/guides/scripts/#locking-dependencies
+  gatewayDir = pkgs.runCommand "mcp-profile-gateway" { } ''
+    mkdir -p $out
+    cp ${pkgs.replaceVars ./mcp-profile-gateway.py {
+      fastmcpVersion = aiAgentsLib.mcpPackageVersions.pypi.fastmcp;
+    }} $out/mcp-profile-gateway.py
+    cp ${./mcp-profile-gateway.py.lock} $out/mcp-profile-gateway.py.lock
   '';
+  lockedFastmcpVersion = (builtins.head (builtins.filter (p: p.name == "fastmcp")
+    (fromTOML (builtins.readFile ./mcp-profile-gateway.py.lock)).package)).version;
 
   # Spawned fresh per client invocation, exits when the client session ends --
   # never a persistent or shared process. That's a deliberate correctness
@@ -141,7 +120,7 @@ let
   mkProfileBinary = profileName: profile:
     pkgs.writeShellScriptBin "mcp-profile-${profileName}" ''
       set -euo pipefail
-      exec ${pkgs.uv}/bin/uv run --script ${gatewayScript} \
+      exec ${pkgs.uv}/bin/uv run --locked --script ${gatewayDir}/mcp-profile-gateway.py \
         ${mkProfileManifest profileName profile} ${lib.escapeShellArg profileName}
     '';
 
@@ -274,8 +253,13 @@ let
   '';
 in
 {
+  assertions = [{
+    assertion = lockedFastmcpVersion == aiAgentsLib.mcpPackageVersions.pypi.fastmcp;
+    message = "home/features/ai/mcp-profile-gateway.py.lock locks fastmcp ${lockedFastmcpVersion}, but hosts/shared/ai-agents-lib.nix pins ${aiAgentsLib.mcpPackageVersions.pypi.fastmcp}: run scripts/lock-mcp-gateway.sh.";
+  }];
+
   home.packages =
-    (map (name: mkProfileBinary name profiles.${name}) profileNames)
+    (map (name: mkProfileBinary name profiles.${name}) proxiedProfileNames)
     ++ [
       (pkgs.writeShellScriptBin "mcp-profile-status" ''
         set -euo pipefail
