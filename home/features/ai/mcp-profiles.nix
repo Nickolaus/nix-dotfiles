@@ -44,27 +44,34 @@ let
   # Codex, Claude Code and Cursor handle OAuth for HTTP MCP servers natively. Do not
   # hide those behind the FastMCP stdio profile proxy: it has no login of its own, so
   # the server answers 401, the proxy skips it, and `codex mcp login <name>` has no real
-  # remote HTTP server to authenticate. Onboarding writes these servers as direct HTTP
-  # entries for those three clients and skips Vibe, OpenCode and Pi, whose login for
-  # them is not verified here. Every other profile goes through the proxy.
+  # remote HTTP server to authenticate. Onboarding writes a profile of `oauth` servers
+  # as direct HTTP entries for those three clients and skips Vibe, OpenCode and Pi,
+  # whose login for them is not verified here; such a profile gets no proxy binary.
+  # Every other profile goes through the proxy.
   # https://github.com/PrefectHQ/fastmcp/blob/v4.2.11/docs/servers/providers/proxy.mdx#connection-semantics
   # https://code.claude.com/docs/en/mcp
   # https://docs.cursor.com/advanced/model-context-protocol
   # Guarded like `profiles` above: standalone Home Manager has no `osConfig`,
   # so `aiCfg` is null and there are no host-level MCP servers to point at.
-  directProfileServers = optionalAttrs (aiCfg != null) {
-    atlassian = {
-      atlassian = {
-        url = aiCfg.mcpServers.atlassian.url;
-      };
-    };
-  };
+  # hosts/shared/ai-agents.nix asserts that a profile never mixes OAuth and proxied servers.
+  isOauthProfile = profile:
+    profile.servers != [ ]
+    && builtins.all (s: aiCfg.mcpServers ? ${s} && aiCfg.mcpServers.${s}.oauth) profile.servers;
+  directProfileServers = lib.mapAttrs
+    (_: profile: lib.genAttrs profile.servers (s: { url = aiCfg.mcpServers.${s}.url; }))
+    (lib.filterAttrs (_: isOauthProfile) profiles);
+  proxiedProfileNames = builtins.filter (name: !(directProfileServers ? ${name})) profileNames;
 
-  directProfileCase = lib.concatStringsSep "\n" (map
-    (profileName: ''
+  # Shell snippet shared by onboarding and offboarding: sets $direct_json for $profile to
+  # its direct HTTP entries, or to `{}` for a profile that goes through the proxy.
+  directJsonLookup = ''
+    direct_json='{}'
+    case "$profile" in
+    ${lib.concatMapStrings (profileName: ''
       ${profileName}) direct_json=${lib.escapeShellArg (builtins.toJSON directProfileServers.${profileName})} ;;
-    '')
-    (builtins.attrNames directProfileServers));
+    '') (builtins.attrNames directProfileServers)}
+    esac
+  '';
 
   # One shared script for every profile: reads the pre-resolved, build-time
   # manifest named by argv[1], resolves inheritEnv/bearerTokenEnvVar from its
@@ -278,7 +285,7 @@ in
         echo "sharing by design; see hosts/shared/ai-agents.nix for the full rationale):"
         echo
         ${lib.concatMapStringsSep "\n" (name: ''
-          echo "  mcp-profile-${name}"
+          echo "  ${if directProfileServers ? ${name} then "${name} (direct HTTP entries via mcp-profile-onboard, no proxy binary)" else "mcp-profile-${name}"}"
           echo "    servers: ${lib.concatStringsSep ", " profiles.${name}.servers}"
           ${optionalString (profiles.${name}.description != "") ''
             echo "    ${profiles.${name}.description}"
@@ -370,7 +377,10 @@ in
         esac
 
         binary="mcp-profile-$profile"
-        if ! command -v "$binary" >/dev/null 2>&1; then
+        ${directJsonLookup}
+        # True when $profile goes through the proxy binary rather than direct HTTP entries.
+        has_proxy_entry() { [ "$direct_json" = '{}' ]; }
+        if has_proxy_entry && ! command -v "$binary" >/dev/null 2>&1; then
           echo "$binary not on PATH -- run 'home-manager switch' first." >&2
           exit 1
         fi
@@ -384,10 +394,6 @@ in
         cd "$root"
 
         entry_name="$binary"
-        direct_json='{}'
-        case "$profile" in
-          ${directProfileCase}
-        esac
 
         echo "==> Onboarding '$profile' ($binary) into $root -- kept private to this clone,"
         echo "    never committed, never touches the shared .gitignore"
@@ -422,7 +428,7 @@ in
             return "$claude_status"
           }
 
-          if [ "$direct_json" = '{}' ]; then
+          if has_proxy_entry; then
             claude_add --transport stdio "$entry_name" -- "$binary" || true
           else
             claude_direct_ok=1
@@ -490,7 +496,7 @@ in
         if keep_private ".cursor/mcp.json"; then
           mkdir -p .cursor
           [ -f .cursor/mcp.json ] || echo '{}' > .cursor/mcp.json
-          if [ "$direct_json" = '{}' ]; then
+          if has_proxy_entry; then
             set_json_entry .cursor/mcp.json '.mcpServers[$key] = {"command": $cmd}' || true
           elif set_json_entry .cursor/mcp.json 'del(.mcpServers[$key]) | .mcpServers += $direct' \
             --argjson direct "$direct_json"; then
@@ -505,7 +511,7 @@ in
         if keep_private ".codex/config.toml"; then
           mkdir -p .codex
           ${onboardPython}/bin/python3 ${onboardCodexScript} .codex/config.toml "$entry_name" "$binary" "$direct_json"
-          if [ "$direct_json" != '{}' ]; then
+          if ! has_proxy_entry; then
             echo "   Codex uses direct HTTP MCP entries for this profile so native OAuth works."
             echo "   Run 'codex mcp login atlassian' from this repo, then start a new Codex session."
           fi
@@ -514,11 +520,16 @@ in
         fi
         echo
 
-        proxy_cannot_login="skipped: '$profile' needs an OAuth login, which the profile proxy cannot do"
+        # Vibe, OpenCode and Pi only take the proxy entry. Says so and succeeds when
+        # this profile has none.
+        skip_without_proxy() {
+          has_proxy_entry && return 1
+          echo "   skipped: '$profile' needs an OAuth login, which the profile proxy cannot do"
+        }
 
         echo "-- Vibe --"
-        if [ "$direct_json" != '{}' ]; then
-          echo "   $proxy_cannot_login"
+        if skip_without_proxy; then
+          true
         elif keep_private ".vibe/config.toml"; then
           mkdir -p .vibe
           ${onboardPython}/bin/python3 ${onboardVibeScript} .vibe/config.toml "$entry_name" "$binary"
@@ -528,8 +539,8 @@ in
         echo
 
         echo "-- OpenCode --"
-        if [ "$direct_json" != '{}' ]; then
-          echo "   $proxy_cannot_login"
+        if skip_without_proxy; then
+          true
         elif keep_private ".opencode/opencode.json"; then
           if ! command -v opencode >/dev/null 2>&1; then
             echo "   skipped: opencode is not on PATH"
@@ -556,8 +567,8 @@ in
         echo
 
         echo "-- Pi --"
-        if [ "$direct_json" != '{}' ]; then
-          echo "   $proxy_cannot_login"
+        if skip_without_proxy; then
+          true
         elif keep_private ".pi/mcp.json"; then
           mkdir -p .pi
           [ -f .pi/mcp.json ] || echo '{}' > .pi/mcp.json
@@ -677,10 +688,7 @@ in
 
         binary="mcp-profile-$profile"
         entry_name="$binary"
-        direct_json='{}'
-        case "$profile" in
-          ${directProfileCase}
-        esac
+        ${directJsonLookup}
 
         cd "$repo_dir"
         root="$(git rev-parse --show-toplevel 2>/dev/null)" || {

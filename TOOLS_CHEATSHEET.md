@@ -365,10 +365,10 @@ mcp-profile-nix-dotfiles   # Stdio endpoint with serena, for this repo
 mcp-profile-web            # chrome-devtools + puppeteer, for browser automation
 mcp-profile-web-crawl      # crawl4ai, explicit site crawling/extraction
 mcp-profile-reverse-engineering   # pyghidra-mcp, headless Ghidra binary analysis
-mcp-profile-atlassian      # atlassian; onboard it instead of running the proxy (OAuth, see below)
 mcp-profile-openai-api     # openaiDeveloperDocs
 mcp-profile-scratchpad     # memory
 mcp-profile-onboard <profile> [repo-dir]   # Opt a repo into a profile WITHOUT committing that choice (see below)
+mcp-profile-onboard atlassian [repo-dir]   # atlassian needs OAuth: direct HTTP entries, no proxy binary (see below)
 mcp-profile-onboard-many <profile> <root-dir>   # Batch-onboard every git repo under a directory
 mcp-profile-offboard-codex <profile> [repo-dir]   # Remove repo-local Codex profile entry for one repo
 mcp-profile-offboard-codex-many <profile> <root-dir>   # Remove repo-local Codex profile entries under a directory
@@ -388,7 +388,7 @@ mcp-profile-offboard-codex-many <profile> <root-dir>   # Remove repo-local Codex
 - **Tracked project config rule**: if `.cursor/mcp.json`, `.codex/config.toml`, `.vibe/config.toml`, `.opencode/opencode.json`, or `.pi/mcp.json` is already tracked, onboarding refuses to mutate it privately. Commit MCP changes there only when the team should share them; for personal setup, untrack and ignore the file first. Do not use `--skip-worktree` as a privacy boundary.
   - Verified end-to-end: after running it successfully, `git status` in the target repo shows nothing new.
   - Undo: `claude mcp remove <name>`; or remove the line from `.git/info/exclude` and delete the untracked project file.
-- **OAuth HTTP servers** (`atlassian`): the profile proxy cannot log in to them, so `mcp-profile-onboard atlassian` writes direct HTTP entries for Codex, Claude Code and Cursor, removes the matching proxy entry, and skips Vibe, OpenCode and Pi. Log in with `codex mcp login atlassian`, `/mcp` in Claude Code, or Cursor's MCP settings.
+- **OAuth HTTP servers** (`oauth = true`, today only `atlassian`): the profile proxy cannot log in to them, so such a profile gets no `mcp-profile-<name>` binary, and `mcp-profile-onboard atlassian` writes direct HTTP entries for Codex, Claude Code and Cursor, removes the matching proxy entry, and skips Vibe, OpenCode and Pi. Log in with `codex mcp login atlassian`, `/mcp` in Claude Code, or Cursor's MCP settings.
 - `mcp-profile-onboard` now redirects `claude mcp add` away from stdin and caps it with a 15s timeout, so it no longer steals piped repo lists or hangs indefinitely in batch loops.
 - Use `mcp-profile-onboard-many <profile> <root-dir>` for safe batch mode. It discovers git repos with `find -print0`, calls `mcp-profile-onboard` with stdin detached, and prints a final `repos/ok/failed` summary.
 - Pass `--skip-claude` to either onboarding command when you want repo-local Codex/Cursor/Vibe/OpenCode/Pi wiring only and plan to handle Claude's per-repo local scope separately.
