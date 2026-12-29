@@ -162,12 +162,22 @@
     # aws-lc matches how every other nixpkgs consumer of aws-lc-sys declares it
     # (monolith, zed-editor), so this drops out once nixpkgs carries the same
     # one-line fix.
+    #
+    # vibe-rs checkFlags: in the sandbox the private app server of
+    # a_refused_shared_start_falls_back_to_a_private_server closes before the
+    # fallback line appears, so the test times out after 16s on every run
+    # (vibe-rs 3.2.9). Skipped the way upstream vibe-rs.nix skips its other
+    # sandbox-sensitive tests.
     (mistral-vibe.overrideAttrs (old: {
       doCheck = false;
       doInstallCheck = false;
       passthru = old.passthru // {
         vibe-rs = old.passthru.vibe-rs.overrideAttrs (o: {
           buildInputs = o.buildInputs ++ [ aws-lc ];
+          checkFlags = o.checkFlags ++ [
+            "--skip"
+            "a_refused_shared_start_falls_back_to_a_private_server"
+          ];
         });
       };
     }))
